@@ -594,7 +594,7 @@ components:
     QueueSpec:
       type: object
       deprecated: true
-      description: Deprecated. Derived from `node_types` and `queues` and will be removed after consumers move to them. One row per queue and node type that lists it; a queue no node type lists gives one row with null hardware. The GPU fields read GPU-type accelerators only. With several GPU models on one node type, `gpu_type` joins the models with a comma and space, `gpu_count` sums the known counts (null if none) and `gpu_vram` is null. `purpose` is the queue own purpose.
+      description: Deprecated. Derived from `node_types` and `queues` and will be removed after consumers move to them. One row per queue and node type that lists it; a queue no node type lists gives one row with null hardware. The GPU fields read GPU-type accelerators only. With several GPU models on one node type, `gpu_type` joins the models with a comma and space, `gpu_count` sums the known counts (null if none) and `gpu_vram` is null. `purpose` is the queue's own purpose.
       properties:
         name:
           type: string
