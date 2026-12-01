@@ -45,7 +45,7 @@ class HomepageHeroBlock extends BlockBase {
     $form['assistant_url'] = [
       '#type' => 'url',
       '#title' => $this->t('Assistant URL'),
-      '#description' => $this->t('The question is appended as the <code>q</code> query parameter.'),
+      '#description' => $this->t('No-JavaScript fallback. Normally the form and example questions open the on-page chat widget; without JavaScript the question is sent to this URL as the <code>q</code> query parameter.'),
       '#default_value' => $this->configuration['assistant_url'],
       '#required' => TRUE,
     ];

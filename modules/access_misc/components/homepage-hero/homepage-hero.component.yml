@@ -2,6 +2,9 @@ $schema: https://git.drupalcode.org/project/drupal/-/raw/HEAD/core/assets/schema
 name: Homepage hero
 status: experimental
 description: '"How can we help?" hero with the assistant ask box and the "Need help from a person?" card.'
+libraryOverrides:
+  dependencies:
+    - core/once
 props:
   type: object
   required:

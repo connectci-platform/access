@@ -8,10 +8,13 @@
  * - help_ticket_url: href for "Open a help ticket".
  * - tickets_url: href for "View your tickets".
  * - docs_url: optional href for "Search the documentation".
- * - assistant_url: action URL of the ask form; the question is submitted
- *   as the "q" query parameter (GET, same tab, no JavaScript).
+ * - assistant_url: no-JavaScript fallback. With JavaScript, submitting the
+ *   form or clicking a prompt opens the on-page chat widget (see
+ *   homepage-hero.js). Without it, the form is a GET to this URL with the
+ *   question in the "q" query parameter.
  * - prompts: optional list of example questions, each an object with
- *   "label" (text) and "url" (assistant_url with the label in "q").
+ *   "label" (text) and "url" (assistant_url with the label in "q", used when
+ *   JavaScript is unavailable).
  *
  * Note: a GET form drops any query string on its action URL, so an assistant
  * URL that needs its own parameters would need hidden inputs.
@@ -43,7 +46,7 @@
       {% if prompts %}
         <div class="homepage-hero__prompts" aria-label="{{ 'Example questions'|t }}">
           {% for prompt in prompts %}
-            <a href="{{ prompt.url }}">{{ prompt.label }}</a>
+            <a href="{{ prompt.url }}" data-qa-question="{{ prompt.label }}">{{ prompt.label }}</a>
           {% endfor %}
         </div>
       {% endif %}
