@@ -12,6 +12,23 @@ import {
   universalMenus,
 } from "https://unpkg.com/@access-ci/ui@0.22.2/dist/access-ci-ui.js";
 
+// The qa-bot (react-chatbotify) listens for clicks/keydowns on window and
+// speaks an empty utterance to "unlock" speech synthesis on iOS. On macOS
+// Firefox that wakes the audio output and produces an audible click on every
+// link click (the listener is only removed in onend, which Firefox may never
+// fire for empty text). Skip empty utterances and fire "end" ourselves so the
+// bot still removes its listeners; real text-to-speech is unaffected.
+if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+  const originalSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+  window.speechSynthesis.speak = (utterance) => {
+    if (utterance && !(utterance.text || '').trim()) {
+      setTimeout(() => utterance.dispatchEvent(new Event('end')), 0);
+      return;
+    }
+    originalSpeak(utterance);
+  };
+}
+
 (function (Drupal, drupalSettings) {
 
   'use strict';
