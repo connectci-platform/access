@@ -77,13 +77,11 @@ class HomepageStoriesViewTest extends KernelTestBase {
     $this->installSchema('file', ['file_usage']);
     $this->installConfig(['filter', 'node', 'image']);
 
-    // The thumbnail style ships with the image module's config; the landscape
-    // style is site config, stood up here with no effects.
-    \Drupal::entityTypeManager()->getStorage('image_style')->create([
-      'name' => 'landscape',
-      'label' => 'landscape',
-      'effects' => [],
-    ])->save();
+    // The thumbnail style ships with the image module's config; the
+    // homepage_story style used by the view is site config, so create it from
+    // the deployed YAML.
+    $style = Yaml::parseFile(DRUPAL_ROOT . '/sites/default/config/default/image.style.homepage_story.yml');
+    \Drupal::entityTypeManager()->getStorage('image_style')->create($style)->save();
 
     // Anonymous (uid 0) and user 1 must exist before real users are created.
     User::create(['uid' => 0, 'name' => ''])->save();

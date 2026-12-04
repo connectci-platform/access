@@ -70,7 +70,20 @@ class HomepageAnnouncementsViewTest extends KernelTestBase {
     $this->installConfig(['filter', 'node']);
 
     NodeType::create(['type' => 'access_news', 'name' => 'Announcement'])->save();
-    node_add_body_field(NodeType::load('access_news'));
+    // node_add_body_field() is deprecated and no longer creates the storage.
+    if (!FieldStorageConfig::loadByName('node', 'body')) {
+      FieldStorageConfig::create([
+        'field_name' => 'body',
+        'entity_type' => 'node',
+        'type' => 'text_with_summary',
+      ])->save();
+    }
+    FieldConfig::create([
+      'field_name' => 'body',
+      'entity_type' => 'node',
+      'bundle' => 'access_news',
+      'label' => 'Body',
+    ])->save();
     FieldStorageConfig::create([
       'field_name' => 'field_published_date',
       'entity_type' => 'node',
