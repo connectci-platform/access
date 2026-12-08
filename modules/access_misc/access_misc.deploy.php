@@ -4,6 +4,7 @@
  * @file
  */
 
+use Drupal\access_misc\AdvbanMigration;
 use Drupal\layout_builder\Section;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\menu_link_content\Entity\MenuLinkContent;
@@ -670,3 +671,10 @@ function access_misc_deploy_navigation_shortcuts() {
   return 'Added ' . count($links) . " links to $menu_name.";
 }
 
+/**
+ * Restores the Ban IPs saved by update 10046 into Advanced Ban.
+ */
+function access_misc_deploy_advban_migration() {
+  $result = AdvbanMigration::restoreIps();
+  return 'Migrated ' . $result['migrated'] . ' banned IPs to Advanced Ban, skipped ' . $result['skipped'] . ' already present.';
+}
