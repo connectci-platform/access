@@ -1179,6 +1179,12 @@ function access_affinitygroup_user_presave(UserInterface $uu): void {
   \Drupal::service('access_affinitygroup.profile')->stampIfConsentChanged($uu);
 
   if (isset($uu->original) && ($uu->original->getEmail() <> $uu->getEmail())) {
+    // Without the SimpleLists key there is no account to update, and
+    // SimpleListsApi cannot be constructed.
+    if (!\Drupal::service('key.repository')->getKey('simplelists')) {
+      return;
+    }
+
     $msg = "";
     $simpleListsApi = new SimpleListsApi();
     \Drupal::logger('access_affinitygroup')->debug("User email changed: " . $uu->getEmail() . ' from ' . $uu->original->getEmail());
@@ -1201,6 +1207,21 @@ function access_affinitygroup_user_presave(UserInterface $uu): void {
     }
   }
 }
+/**
+ * Implements hook_user_update().
+ *
+ * When a user's email address changes, queues their Constant Contact contact
+ * to be moved to the new address, so affinity group email follows them. Every
+ * way an email changes ends in a user save: profile edit, CILogon login and
+ * the allocations import.
+ */
+function access_affinitygroup_user_update(UserInterface $account): void {
+  $original = $account->getOriginal();
+  if ($original && strcasecmp((string) $original->getEmail(), (string) $account->getEmail()) !== 0) {
+    \Drupal::service('access_affinitygroup.cc_contact_sync')->enqueue($account);
+  }
+}
+
 /**
  * Add user to the Constant Contact account.
  * If user is already in the account, the existing ID will be returned here.
