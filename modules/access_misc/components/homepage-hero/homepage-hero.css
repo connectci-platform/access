@@ -78,6 +78,13 @@
   color: #fff;
 }
 
+.homepage-hero__notice {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: #fff;
+}
+
 .homepage-hero__prompts {
   display: flex;
   flex-wrap: wrap;
@@ -85,7 +92,7 @@
   margin-top: 12px;
 }
 
-.homepage-hero__prompts a {
+.homepage-hero__prompts button {
   font: inherit;
   font-weight: 600;
   font-size: 14px;
@@ -101,8 +108,8 @@
   text-decoration: none;
 }
 
-.homepage-hero__prompts a:hover,
-.homepage-hero__prompts a:focus {
+.homepage-hero__prompts button:hover,
+.homepage-hero__prompts button:focus {
   background: #cee8e9;
   color: #232323;
   text-decoration: none;

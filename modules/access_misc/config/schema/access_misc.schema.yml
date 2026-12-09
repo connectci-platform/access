@@ -28,3 +28,6 @@ block.settings.access_homepage_hero:
     assistant_url:
       type: uri
       label: 'Assistant URL'
+    docs_url:
+      type: string
+      label: 'Documentation URL'
