@@ -468,6 +468,52 @@ class AffinityGroupCommands extends DrushCommands {
   }
 
   /**
+   * Repairs users whose Constant Contact contact has an old email address.
+   *
+   * Finds users whose stored contact has a different address than their
+   * account, and brings each one in line: the contact's address is updated,
+   * or the user is linked to the contact that has their address. A member
+   * who unsubscribed themselves is left alone. Users whose contact was
+   * deleted in Constant Contact, or is not found, are counted and left
+   * alone. No contact is ever created. Reports only, unless --apply is
+   * given. Safe to run again.
+   *
+   * With --apply it changes at most --limit users per run, stops after five
+   * failures in a row, and does nothing at all when more users look wrong
+   * than --max-mismatches, which is what a bad read from Constant Contact
+   * looks like. A summary of each run goes to the log.
+   *
+   * @param array $options
+   *   The command options.
+   *
+   * @command access_affinitygroup:repairCcEmails
+   * @option apply Make the changes. Without it nothing is changed.
+   * @option limit With --apply, stop after changing this many users (0 for
+   *   all).
+   * @option max-mismatches Do nothing when more users than this differ.
+   * @aliases repairCcEmails
+   * @usage access_affinitygroup:repairCcEmails
+   *   Report what would change.
+   * @usage access_affinitygroup:repairCcEmails --apply -v
+   *   Make the changes and list each user.
+   */
+  public function repairCcEmails(array $options = ['apply' => FALSE, 'limit' => 25, 'max-mismatches' => 500]) {
+    if (!isCCEnabled()) {
+      $this->output()->writeln('Constant Contact calls are disabled. Nothing done.');
+      return;
+    }
+    /** @var \Drupal\access_affinitygroup\Service\CcContactSync $sync */
+    $sync = \Drupal::service('access_affinitygroup.cc_contact_sync');
+    $sync->repair(
+      (bool) $options['apply'],
+      (int) $options['limit'],
+      (int) $options['max-mismatches'],
+      fn(string $line) => $this->output()->writeln($line),
+      $this->output()->isVerbose(),
+    );
+  }
+
+  /**
    * @command access_affinitygroup:allocCleanObs
    * @aliases allocCleanObs
    * @usage   access_affinitygroup:allocCleanObs

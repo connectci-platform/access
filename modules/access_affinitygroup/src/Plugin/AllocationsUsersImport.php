@@ -714,7 +714,9 @@ class AllocationsUsersImport {
       $needCCUpdate = FALSE;
       $log = '';
 
+      $emailChanged = FALSE;
       if ($a['email'] !== $u->getEmail()) {
+        $emailChanged = TRUE;
         $log .= 'email: ' . $u->getEmail() . ' to ' . $a['email'];
         $u->setEmail($a['email']);
         $needProfileUpdate = TRUE;
@@ -766,7 +768,15 @@ class AllocationsUsersImport {
 
       if ($needProfileUpdate) {
         if (!$this->batchNoUserDetSave) {
-          $u->save();
+          // A run that must make no Constant Contact calls queues none either.
+          $ccSync = \Drupal::service('access_affinitygroup.cc_contact_sync');
+          $ccSync->setSuspended((bool) $this->batchNoCC);
+          try {
+            $u->save();
+          }
+          finally {
+            $ccSync->setSuspended(FALSE);
+          }
         }
         $this->collectCronLog('Updating user ' . $a['username'] . ': ' . $log, 'd');
       }
@@ -782,7 +792,9 @@ class AllocationsUsersImport {
               $this->collectCronLog("Corrupted CC data for user " . $a['username'] . " (uid " . $u->id() . "): 'support' is not a string. Raw value: " . $ccIdRaw, 'err', TRUE);
             }
             $ccId = (is_array($ccIdArray) && isset($ccIdArray['support']) && is_string($ccIdArray['support'])) ? $ccIdArray['support'] : null;
-            if ($ccId && !$this->batchNoCC && !$this->batchNoUserDetSave) {
+            // An email change is synced from the queue (see CcContactSync),
+            // which also copes with a refusal. Only a name change is sent here.
+            if ($ccId && !$emailChanged && !$this->batchNoCC && !$this->batchNoUserDetSave) {
               $cca = new ConstantContactApi('support');
               $cca->setSupressErrDisplay(TRUE);
               $cca->updateContact($ccId, $a['firstName'], $a['lastName'], $a['email']);

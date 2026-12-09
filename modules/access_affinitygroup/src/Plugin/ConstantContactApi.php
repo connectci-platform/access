@@ -233,6 +233,16 @@ class ConstantContactApi {
   }
 
   /**
+   * The environment this client was built for.
+   *
+   * Unlike getEnvironment(), this keeps an environment that was passed to the
+   * constructor instead of resolving it again from the current domain.
+   */
+  public function currentEnvironment() {
+    return $this->environment ?: $this->getEnvironment();
+  }
+
+  /**
    * Get the email.
    */
   public function getEmail() {
@@ -683,7 +693,9 @@ class ConstantContactApi {
    * @string $firstname - contact's first name.
    * @string $lastname - contact's last name.
    * @string $mail - contact's last name.
-   * Return false if error.
+   *
+   * @return bool
+   *   TRUE when Constant Contact accepted the update.
    */
   public function updateContact($ccId, $firstname, $lastname, $mail) {
     $contact = [
@@ -700,6 +712,16 @@ class ConstantContactApi {
     \Drupal::logger('cron_affinitygroup')->notice("Update CC $ccId, $firstname, $lastname, $mail");
 
     $this->apiCall("/contacts/$ccId", $contact, 'PUT');
+    $code = (int) $this->getHttpResponseCode();
+    if (!CcLogic::httpSucceeded($code)) {
+      \Drupal::logger('access_affinitygroup')->warning('Constant Contact updateContact failed for contact @id: HTTP @code - @msg', [
+        '@id' => $ccId,
+        '@code' => $code,
+        '@msg' => $this->getErrorMessage() ?? 'no error message',
+      ]);
+      return FALSE;
+    }
+    return TRUE;
   }
 
   /**
