@@ -10,7 +10,7 @@ import {
   qaBot,
   siteMenus,
   universalMenus,
-} from "https://unpkg.com/@access-ci/ui@0.22.3/dist/access-ci-ui.js";
+} from "https://unpkg.com/@access-ci/ui@0.23.0/dist/access-ci-ui.js";
 
 (function (Drupal, drupalSettings) {
 
@@ -124,7 +124,7 @@ async function setMenu(menu, currentUri) {
   // Initialize floating qa-bot if target exists (using npm version)
   const floatingTarget = document.getElementById("qa-bot");
   if (floatingTarget && !floatingTarget.hasAttribute('data-initialized')) {
-    qaBot({
+    const floatingBot = qaBot({
       target: floatingTarget,
       apiKey: apiKey,
       isLoggedIn: isLoggedIn,
@@ -136,6 +136,24 @@ async function setMenu(menu, currentUri) {
       ...(drupalSettings.access.qaEndpoint && { qaEndpoint: drupalSettings.access.qaEndpoint }),
     });
     floatingTarget.setAttribute('data-initialized', 'true');
+
+    // A page asks the floating bot a question by dispatching a cancelable
+    // "qa-bot:ask" on window with the text in detail.question, as the Support
+    // homepage hero does. The bot opens and sends it as the visitor's own
+    // message. preventDefault() tells the page the bot took the event; if the
+    // question then can't be sent, "qa-bot:ask-failed" tells it that.
+    window.addEventListener('qa-bot:ask', (event) => {
+      const question = event.detail && event.detail.question;
+      if (typeof question !== 'string' || !floatingBot || typeof floatingBot.ask !== 'function') {
+        return;
+      }
+      event.preventDefault();
+      const failed = () => window.dispatchEvent(new CustomEvent('qa-bot:ask-failed', {detail: {question}}));
+      // The same length limit as the hero's own input.
+      Promise.resolve(floatingBot.ask(question.slice(0, 500)))
+        .then((sent) => { if (!sent) { failed(); } })
+        .catch(failed);
+    });
   }
 
   // Initialize embedded qa-bot if target exists (using npm version)

@@ -8,16 +8,13 @@
  * - help_ticket_url: href for "Open a help ticket".
  * - tickets_url: href for "View your tickets".
  * - docs_url: optional href for "Search the documentation".
- * - assistant_url: no-JavaScript fallback. With JavaScript, submitting the
- *   form or clicking a prompt opens the on-page chat widget (see
- *   homepage-hero.js). Without it, the form is a GET to this URL with the
- *   question in the "q" query parameter.
+ * - assistant_url: the full-page assistant. Not linked yet: until that page
+ *   is approved, questions only go to the on-page chat widget (see
+ *   homepage-hero.js), so the form has no action and the prompts are buttons.
+ *   Without JavaScript they do nothing.
  * - prompts: optional list of example questions, each an object with
- *   "label" (text) and "url" (assistant_url with the label in "q", used when
- *   JavaScript is unavailable).
- *
- * Note: a GET form drops any query string on its action URL, so an assistant
- * URL that needs its own parameters would need hidden inputs.
+ *   "label" (text) and "url" (assistant_url with the label in "q", unused
+ *   for the same reason).
  */
 #}
 <section class="homepage-hero" style="background-image: url({{ bg }})">
@@ -26,7 +23,7 @@
       <h2 class="homepage-hero__title">{{ 'How can we help?'|t }}</h2>
       <p class="homepage-hero__intro">{{ 'Ask our assistant about allocations, resources, software and more.'|t }}</p>
 
-      <form class="homepage-hero__search" role="search" method="get" action="{{ assistant_url }}">
+      <form class="homepage-hero__search" role="search">
         <label for="homepage-hero-q" class="visually-hidden">{{ 'Ask a question about ACCESS'|t }}</label>
         <span class="homepage-hero__bot" aria-hidden="true">
           <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16" width="24" height="24">
@@ -42,11 +39,12 @@
           {{ 'Ask'|t }}
         </button>
       </form>
+      <p class="homepage-hero__notice" role="status" hidden>{{ "The assistant couldn't take your question right now."|t }}</p>
 
       {% if prompts %}
         <div class="homepage-hero__prompts" aria-label="{{ 'Example questions'|t }}">
           {% for prompt in prompts %}
-            <a href="{{ prompt.url }}" data-qa-question="{{ prompt.label }}">{{ prompt.label }}</a>
+            <button type="button" data-qa-question="{{ prompt.label }}">{{ prompt.label }}</button>
           {% endfor %}
         </div>
       {% endif %}
