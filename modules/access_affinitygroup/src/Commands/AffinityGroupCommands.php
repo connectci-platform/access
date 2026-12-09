@@ -2,7 +2,6 @@
 
 namespace Drupal\access_affinitygroup\Commands;
 
-use Drupal\access_affinitygroup\CcLogic;
 use Drupal\access_affinitygroup\Plugin\AllocationsUsersImport;
 use Drupal\access_affinitygroup\Plugin\ConstantContactApi;
 use Drupal\Core\Datetime\DrupalDateTime;
@@ -476,117 +475,42 @@ class AffinityGroupCommands extends DrushCommands {
    * or the user is linked to the contact that has their address. A member
    * who unsubscribed themselves is left alone. Users whose contact was
    * deleted in Constant Contact, or is not found, are counted and left
-   * alone. Reports only, unless --apply is given. Safe to run again.
+   * alone. No contact is ever created. Reports only, unless --apply is
+   * given. Safe to run again.
+   *
+   * With --apply it changes at most --limit users per run, stops after five
+   * failures in a row, and does nothing at all when more users look wrong
+   * than --max-mismatches, which is what a bad read from Constant Contact
+   * looks like. A summary of each run goes to the log.
    *
    * @param array $options
    *   The command options.
    *
    * @command access_affinitygroup:repairCcEmails
    * @option apply Make the changes. Without it nothing is changed.
-   * @option limit Stop after this many users (0 for all).
+   * @option limit With --apply, stop after changing this many users (0 for
+   *   all).
+   * @option max-mismatches Do nothing when more users than this differ.
    * @aliases repairCcEmails
    * @usage access_affinitygroup:repairCcEmails
    *   Report what would change.
    * @usage access_affinitygroup:repairCcEmails --apply -v
    *   Make the changes and list each user.
    */
-  public function repairCcEmails(array $options = ['apply' => FALSE, 'limit' => 0]) {
+  public function repairCcEmails(array $options = ['apply' => FALSE, 'limit' => 25, 'max-mismatches' => 500]) {
     if (!isCCEnabled()) {
       $this->output()->writeln('Constant Contact calls are disabled. Nothing done.');
       return;
     }
-    $apply = (bool) $options['apply'];
-    $limit = (int) $options['limit'];
     /** @var \Drupal\access_affinitygroup\Service\CcContactSync $sync */
     $sync = \Drupal::service('access_affinitygroup.cc_contact_sync');
-    $this->output()->writeln($apply ? 'APPLYING changes.' : 'Dry run, nothing will change.');
-
-    $rows = \Drupal::database()->query('SELECT u.uid, u.mail, cc.field_constant_contact_id_value AS ids FROM {user__field_constant_contact_id} cc JOIN {users_field_data} u ON u.uid = cc.entity_id AND u.default_langcode = 1 WHERE cc.deleted = 0')->fetchAll();
-    $this->output()->writeln('Users with a contact id: ' . count($rows));
-
-    $uids = [];
-    foreach ($sync->accounts() as $account) {
-      // Read every contact's address once; asking per user would take one
-      // call for each of them.
-      $cca = $sync->api($account);
-      $cca->setSupressErrDisplay(TRUE);
-      $mailById = [];
-      $endpoint = '/contacts?status=all&limit=500';
-      while ($endpoint) {
-        $resp = $cca->apiCall($endpoint);
-        if (!CcLogic::httpSucceeded((int) $cca->getHttpResponseCode())) {
-          $this->output()->writeln("$account: could not read contacts: HTTP " . $cca->getHttpResponseCode() . '. Nothing done.');
-          return;
-        }
-        foreach ($resp->contacts ?? [] as $contact) {
-          // FALSE marks a contact that was deleted in Constant Contact.
-          $mailById[$contact->contact_id] = empty($contact->deleted_at) ? strtolower($contact->email_address->address ?? '') : FALSE;
-        }
-        // The next link starts with the API version, which apiCall() adds.
-        $endpoint = !empty($resp->_links->next->href) ? substr($resp->_links->next->href, 3) : NULL;
-        usleep(300000);
-      }
-
-      $differs = 0;
-      $missing = 0;
-      $deleted = 0;
-      foreach ($rows as $row) {
-        $ids = json_decode((string) $row->ids, TRUE);
-        $id = is_array($ids) ? ($ids[$account] ?? '') : '';
-        if (!is_string($id) || strlen($id) != 36) {
-          continue;
-        }
-        // Deleted and unknown contacts are reported, never repaired: a
-        // contact may have been deleted on purpose.
-        if (!isset($mailById[$id])) {
-          $missing++;
-        }
-        elseif ($mailById[$id] === FALSE) {
-          $deleted++;
-        }
-        elseif ($mailById[$id] !== strtolower((string) $row->mail)) {
-          $differs++;
-          $uids[$row->uid] = TRUE;
-        }
-      }
-      $this->output()->writeln("$account: contacts read " . count($mailById) . ", email differs $differs, contact deleted $deleted (left alone), contact not found $missing (left alone)");
-    }
-
-    $uids = array_keys($uids);
-    if ($limit > 0) {
-      $uids = array_slice($uids, 0, $limit);
-    }
-    $this->output()->writeln('Users to process: ' . count($uids));
-
-    $tally = [];
-    foreach ($uids as $uid) {
-      try {
-        $user = User::load($uid);
-        if (!$user) {
-          continue;
-        }
-        $before = $user->get('field_constant_contact_id')->value;
-        $results = $sync->sync($user, !$apply);
-        if ($apply && $user->get('field_constant_contact_id')->value !== $before) {
-          $user->save();
-        }
-      }
-      catch (\Throwable $e) {
-        $results = ['error' => 'exception'];
-        $this->output()->writeln("  uid $uid: " . $e->getMessage());
-      }
-      foreach ($results as $account => $result) {
-        $tally["$account: $result"] = ($tally["$account: $result"] ?? 0) + 1;
-        if ($this->output()->isVerbose()) {
-          $this->output()->writeln("  uid $uid $account: $result");
-        }
-      }
-      usleep(300000);
-    }
-    ksort($tally);
-    foreach ($tally as $result => $count) {
-      $this->output()->writeln(sprintf('  %-40s %d', $result, $count));
-    }
+    $sync->repair(
+      (bool) $options['apply'],
+      (int) $options['limit'],
+      (int) $options['max-mismatches'],
+      fn(string $line) => $this->output()->writeln($line),
+      $this->output()->isVerbose(),
+    );
   }
 
   /**

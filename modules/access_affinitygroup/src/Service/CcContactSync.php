@@ -8,6 +8,8 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Queue\QueueFactory;
+use Drupal\Core\State\StateInterface;
+use Drupal\user\Entity\User;
 use Drupal\user\UserInterface;
 use Psr\Log\LoggerInterface;
 
@@ -22,6 +24,13 @@ use Psr\Log\LoggerInterface;
  * The work runs from a queue (see CcContactSyncWorker), not inside the user
  * save, so a slow Constant Contact cannot hold up a login and a passing
  * failure is retried.
+ *
+ * It is built to fail towards doing nothing. Only two changes are ever made:
+ * the linked contact's address is updated, or the user is linked to the
+ * contact that already has their address. No contact is created, and an
+ * unsubscribed, deleted or shared contact is never changed. Anything else is
+ * logged and left alone. Every change is logged with what it replaced, and
+ * the queue worker makes no change at all until APPLY_STATE is switched on.
  */
 class CcContactSync {
 
@@ -29,6 +38,14 @@ class CcContactSync {
    * The queue of users whose email changed.
    */
   const QUEUE = 'access_affinitygroup_cc_contact_sync';
+
+  /**
+   * State key that lets the queue worker make changes.
+   *
+   * Off unless set, so a deploy starts out reporting only. Turn it on with
+   * "drush state:set access_affinitygroup.cc_email_sync_apply 1".
+   */
+  const APPLY_STATE = 'access_affinitygroup.cc_email_sync_apply';
 
   /**
    * The Drupal domain whose groups use the Open OnDemand account.
@@ -68,14 +85,34 @@ class CcContactSync {
   const LEFT_DELETED = 'left_deleted';
 
   /**
+   * The linked contact was not found and no contact has the new address.
+   */
+  const LEFT_MISSING = 'left_missing';
+
+  /**
+   * Unsubscribed from the account side, and no contact has the new address.
+   */
+  const LEFT_ACCOUNT_UNSUBSCRIBED = 'left_account_unsubscribed';
+
+  /**
+   * Another user is linked to the same contact, so it was not moved.
+   */
+  const LEFT_SHARED = 'left_shared';
+
+  /**
+   * Constant Contact refused the new address; nothing was changed.
+   */
+  const REFUSED = 'refused';
+
+  /**
    * Constant Contact could not be reached or was busy; try again later.
    */
   const RETRY = 'retry';
 
   /**
-   * Constant Contact rejected the change; trying again will not help.
+   * The results that mean something was changed in Constant Contact.
    */
-  const FAILED = 'failed';
+  const CHANGES = [self::UPDATED, self::RELINKED, self::RELINKED_UNSUBSCRIBED];
 
   /**
    * Most list ids Constant Contact accepts in one membership call.
@@ -90,6 +127,18 @@ class CcContactSync {
   protected $apiFactory = NULL;
 
   /**
+   * Microseconds to wait between Constant Contact calls in a repair run.
+   *
+   * @var int
+   */
+  protected int $pause = 300000;
+
+  /**
+   * Failures in a row after which a repair run stops.
+   */
+  const REPAIR_MAX_FAILURES = 5;
+
+  /**
    * TRUE while the sync is switched off for this request.
    *
    * @var bool
@@ -101,7 +150,15 @@ class CcContactSync {
     protected LoggerChannelFactoryInterface $loggerFactory,
     protected QueueFactory $queueFactory,
     protected TimeInterface $time,
+    protected StateInterface $state,
   ) {
+  }
+
+  /**
+   * TRUE when the queue worker may make changes; otherwise it only reports.
+   */
+  public function writesEnabled(): bool {
+    return (bool) $this->state->get(self::APPLY_STATE, FALSE);
   }
 
   /**
@@ -169,6 +226,165 @@ class CcContactSync {
   }
 
   /**
+   * Repairs users whose contact has a different address than their account.
+   *
+   * Reads every contact once, then runs sync() for each user whose linked
+   * contact exists with another address. Users whose contact is deleted or
+   * not found are counted and left alone.
+   *
+   * A run does nothing at all when the contacts cannot be read, or when more
+   * users differ than $maxMismatches, which is what a bad read looks like.
+   * When applying it stops at $limit users changed, and after
+   * REPAIR_MAX_FAILURES failures in a row. Each run logs a summary.
+   *
+   * @param bool $apply
+   *   FALSE to report what would change and change nothing.
+   * @param int $limit
+   *   When applying, the most users to change in this run; 0 for no limit.
+   * @param int $maxMismatches
+   *   Do nothing when more users than this differ.
+   * @param callable $say
+   *   Receives each line of the report.
+   * @param bool $verbose
+   *   TRUE to report each user.
+   *
+   * @return array<string, int>
+   *   Counts keyed by "account: result". Empty when the run did nothing.
+   */
+  public function repair(bool $apply, int $limit, int $maxMismatches, callable $say, bool $verbose = FALSE): array {
+    $mode = $apply ? 'apply' : 'dry run';
+    $say($apply ? 'APPLYING changes.' : 'Dry run, nothing will change.');
+    $rows = $this->database->query('SELECT u.uid, u.mail, cc.field_constant_contact_id_value AS ids FROM {user__field_constant_contact_id} cc JOIN {users_field_data} u ON u.uid = cc.entity_id AND u.default_langcode = 1 WHERE cc.deleted = 0 ORDER BY u.uid')->fetchAll();
+    $say('Users with a contact id: ' . count($rows));
+
+    $uids = [];
+    foreach ($this->accounts() as $account) {
+      // Read every contact's address once; asking per user would take one
+      // call for each of them.
+      $cca = $this->api($account);
+      $cca->setSupressErrDisplay(TRUE);
+      $mailById = [];
+      $endpoint = '/contacts?status=all&limit=500';
+      while ($endpoint) {
+        $resp = $cca->apiCall($endpoint);
+        if (!CcLogic::httpSucceeded((int) $cca->getHttpResponseCode())) {
+          $say("$account: could not read contacts: HTTP " . $cca->getHttpResponseCode() . '. Nothing done.');
+          $this->log()->error('Constant Contact email repair (@mode) did nothing: could not read contacts from @account, HTTP @code.', [
+            '@mode' => $mode,
+            '@account' => $account,
+            '@code' => (int) $cca->getHttpResponseCode(),
+          ]);
+          return [];
+        }
+        foreach ($resp->contacts ?? [] as $contact) {
+          // FALSE marks a contact that was deleted in Constant Contact.
+          $mailById[$contact->contact_id] = empty($contact->deleted_at) ? strtolower($contact->email_address->address ?? '') : FALSE;
+        }
+        // The next link starts with the API version, which apiCall() adds.
+        $endpoint = !empty($resp->_links->next->href) ? substr($resp->_links->next->href, 3) : NULL;
+        usleep($this->pause);
+      }
+
+      $differs = 0;
+      $missing = 0;
+      $deleted = 0;
+      foreach ($rows as $row) {
+        $ids = json_decode((string) $row->ids, TRUE);
+        $id = is_array($ids) ? ($ids[$account] ?? '') : '';
+        if (!is_string($id) || strlen($id) != 36) {
+          continue;
+        }
+        // Deleted and unknown contacts are reported, never repaired: a
+        // contact may have been deleted on purpose.
+        if (!isset($mailById[$id])) {
+          $missing++;
+        }
+        elseif ($mailById[$id] === FALSE) {
+          $deleted++;
+        }
+        elseif ($mailById[$id] !== strtolower((string) $row->mail)) {
+          $differs++;
+          $uids[$row->uid] = TRUE;
+        }
+      }
+      $say("$account: contacts read " . count($mailById) . ", email differs $differs, contact deleted $deleted (left alone), contact not found $missing (left alone)");
+    }
+
+    $uids = array_keys($uids);
+    $say('Users whose contact has a different address: ' . count($uids));
+    if (count($uids) > $maxMismatches) {
+      // This many at once is more likely a bad read than real changes.
+      $say("That is more than --max-mismatches ($maxMismatches). Nothing done.");
+      $this->log()->error('Constant Contact email repair (@mode) did nothing: @count users differ, more than the limit of @max.', [
+        '@mode' => $mode,
+        '@count' => count($uids),
+        '@max' => $maxMismatches,
+      ]);
+      return [];
+    }
+
+    $tally = [];
+    $changed = 0;
+    $failuresInARow = 0;
+    $stopped = '';
+    foreach ($uids as $uid) {
+      if ($apply && $limit > 0 && $changed >= $limit) {
+        $stopped = "stopped at the limit of $limit users changed";
+        break;
+      }
+      try {
+        $user = User::load($uid);
+        if (!$user) {
+          continue;
+        }
+        $before = $user->get('field_constant_contact_id')->value;
+        $results = $this->sync($user, !$apply);
+        if ($apply && $user->get('field_constant_contact_id')->value !== $before) {
+          $user->save();
+        }
+      }
+      catch (\Throwable $e) {
+        $results = ['error' => 'exception'];
+        $say("  uid $uid: " . $e->getMessage());
+      }
+      foreach ($results as $account => $result) {
+        $tally["$account: $result"] = ($tally["$account: $result"] ?? 0) + 1;
+        if ($verbose) {
+          $say("  uid $uid $account: $result");
+        }
+      }
+      if (array_intersect($results, self::CHANGES)) {
+        $changed++;
+      }
+      $failed = isset($results['error']) || in_array(self::RETRY, $results, TRUE);
+      $failuresInARow = $failed ? $failuresInARow + 1 : 0;
+      if ($failuresInARow >= self::REPAIR_MAX_FAILURES) {
+        $stopped = 'stopped after ' . self::REPAIR_MAX_FAILURES . ' failures in a row';
+        break;
+      }
+      usleep($this->pause);
+    }
+    ksort($tally);
+    $summary = [];
+    foreach ($tally as $result => $count) {
+      $say(sprintf('  %-48s %d', $result, $count));
+      $summary[] = "$result $count";
+    }
+    if ($stopped) {
+      $say(ucfirst($stopped) . '.');
+    }
+    $this->log()->log($failuresInARow >= self::REPAIR_MAX_FAILURES ? 'error' : 'notice', 'Constant Contact email repair (@mode): @differ users differ, @changed @verb. @summary@stopped', [
+      '@mode' => $mode,
+      '@differ' => count($uids),
+      '@changed' => $changed,
+      '@verb' => $apply ? 'changed' : 'would change',
+      '@summary' => $summary ? implode('; ', $summary) . '.' : '',
+      '@stopped' => $stopped ? ' ' . ucfirst($stopped) . '.' : '',
+    ]);
+    return $tally;
+  }
+
+  /**
    * Syncs the user's contact in one Constant Contact account.
    *
    * @param \Drupal\user\UserInterface $user
@@ -195,9 +411,8 @@ class CcContactSync {
     if ($linked && !empty($linked->deleted_at)) {
       // Someone deleted this contact in Constant Contact, perhaps at the
       // member's request. Replacing it would undo that.
-      return self::LEFT_DELETED;
+      return $this->skip(self::LEFT_DELETED, $uid, $account, 'their contact was deleted in Constant Contact');
     }
-    // Only a contact Constant Contact has no record of at all is replaced.
     $usable = (bool) $linked;
     $linkedUnsubscribed = FALSE;
     if ($usable) {
@@ -206,9 +421,9 @@ class CcContactSync {
       }
       $linkedUnsubscribed = ($linked->email_address->permission_to_send ?? '') === 'unsubscribed';
       // An unsubscribe the member made themselves stands, whatever address
-      // they use now. Only one made from the account side is replaced.
+      // they use now.
       if ($linkedUnsubscribed && ($linked->email_address->opt_out_source ?? '') !== 'Account') {
-        return self::LEFT_UNSUBSCRIBED;
+        return $this->skip(self::LEFT_UNSUBSCRIBED, $uid, $account, 'they unsubscribed themselves');
       }
     }
 
@@ -234,19 +449,19 @@ class CcContactSync {
     }
     if ($deletedHolder) {
       // Adding it to a list would revive a contact someone deleted.
-      $this->log()->warning('Constant Contact (@account): the new address of user @uid belongs to a deleted contact, which is not revived. Group email is not following the address change.', [
-        '@account' => $account,
-        '@uid' => $uid,
-      ]);
-      return self::LEFT_DELETED;
+      return $this->skip(self::LEFT_DELETED, $uid, $account, 'their new address belongs to a deleted contact');
     }
-
-    if (!$usable || $linkedUnsubscribed) {
-      return $this->createAndRelink($user, $cca, $account, $ids, NULL, $dryRun);
+    // From here the only change left is a new address on the linked contact.
+    // Where that is not clearly right, nothing is done: no contact is made.
+    if (!$usable) {
+      return $this->skip(self::LEFT_MISSING, $uid, $account, 'their contact was not found and no contact has their new address');
+    }
+    if ($linkedUnsubscribed) {
+      return $this->skip(self::LEFT_ACCOUNT_UNSUBSCRIBED, $uid, $account, 'their contact was unsubscribed from the account side and no contact has their new address');
     }
     if ($this->isShared($linkedId, $uid)) {
-      // Another user's mail goes to this contact too; leave it as it is.
-      return $this->createAndRelink($user, $cca, $account, $ids, NULL, $dryRun);
+      // Another user's mail goes to this contact too.
+      return $this->skip(self::LEFT_SHARED, $uid, $account, 'another user is linked to the same contact');
     }
     if ($dryRun) {
       return self::UPDATED;
@@ -255,66 +470,36 @@ class CcContactSync {
     $first = $user->hasField('field_user_first_name') ? $user->get('field_user_first_name')->getString() : '';
     $last = $user->hasField('field_user_last_name') ? $user->get('field_user_last_name')->getString() : '';
     if ($cca->updateContact($linkedId, $first, $last, $mail)) {
+      $this->log()->notice('Constant Contact (@account) change for user @uid: contact @id address changed from @old to @new.', [
+        '@account' => $account,
+        '@uid' => $uid,
+        '@id' => $linkedId,
+        '@old' => $linked->email_address->address ?? '',
+        '@new' => $mail,
+      ]);
       return self::UPDATED;
     }
     $code = (int) $cca->getHttpResponseCode();
     if (!in_array($code, [400, 409], TRUE)) {
-      // Busy, unreachable or unauthorized is not a refusal. Creating a second
-      // contact now would leave the old one receiving mail as well.
+      // Busy, unreachable or unauthorized is not a refusal.
       return $this->retry($uid, $account, 'update email', $cca);
     }
-    $this->log()->warning('Constant Contact (@account) refused the email update for user @uid (contact @id): HTTP @code. Linking a contact for the new address instead.', [
+    $this->log()->warning('Constant Contact (@account) refused the email update for user @uid (contact @id): HTTP @code. Nothing was changed, and group email is not following their address change.', [
       '@account' => $account,
       '@uid' => $uid,
       '@id' => $linkedId,
       '@code' => $code,
     ]);
-    return $this->createAndRelink($user, $cca, $account, $ids, $linkedId, $dryRun);
-  }
-
-  /**
-   * Creates a contact for the user's email and links the user to it.
-   *
-   * @param \Drupal\user\UserInterface $user
-   *   The user.
-   * @param \Drupal\access_affinitygroup\Plugin\ConstantContactApi $cca
-   *   The API client.
-   * @param string $account
-   *   The Constant Contact account.
-   * @param array<string, mixed> $ids
-   *   The user's contact ids keyed by account; updated on success.
-   * @param string|null $oldId
-   *   A contact to take off the user's group lists, if any.
-   * @param bool $dryRun
-   *   When TRUE, change nothing.
-   */
-  protected function createAndRelink(UserInterface $user, ConstantContactApi $cca, string $account, array &$ids, ?string $oldId, bool $dryRun): string {
-    if ($dryRun) {
-      return self::RELINKED;
-    }
-    $first = $user->hasField('field_user_first_name') ? $user->get('field_user_first_name')->getString() : '';
-    $last = $user->hasField('field_user_last_name') ? $user->get('field_user_last_name')->getString() : '';
-    $newId = $cca->addContact($first, $last, $user->getEmail());
-    if (empty($newId) || !is_string($newId)) {
-      $code = (int) $cca->getHttpResponseCode();
-      if ($code >= 400 && $code < 500 && !in_array($code, [401, 408, 429], TRUE)) {
-        $this->log()->error('Constant Contact (@account) would not create a contact for the new address of user @uid: HTTP @code. Group email is not following the address change.', [
-          '@account' => $account,
-          '@uid' => $user->id(),
-          '@code' => $code,
-        ]);
-        return self::FAILED;
-      }
-      return $this->retry((int) $user->id(), $account, 'create contact', $cca);
-    }
-    return $this->relink($user, $cca, $account, $ids, $newId, TRUE, $oldId, FALSE);
+    return self::REFUSED;
   }
 
   /**
    * Points the user at another contact and moves their group lists to it.
    *
-   * The lists are added before the link is stored. If that fails the link is
-   * left alone, so the next attempt starts from the same place.
+   * The lists are added before the link is stored, and the old contact comes
+   * off them last. If adding fails the link is left alone, so the next
+   * attempt starts from the same place, and a half-finished move leaves mail
+   * going to both addresses, never to neither.
    *
    * @param \Drupal\user\UserInterface $user
    *   The user.
@@ -351,31 +536,50 @@ class CcContactSync {
         }
       }
     }
+    $previousId = (string) ($ids[$account] ?? '');
     $ids[$account] = $newId;
 
     // Stop group mail to the old address, unless another user's mail goes to
     // that contact as well.
+    $removed = [];
     if ($oldId && $listIds && !$this->isShared($oldId, $uid)) {
       foreach (array_chunk($listIds, self::LIST_CHUNK) as $chunk) {
         $cca->apiCall('/activities/remove_list_memberships', json_encode([
           'source' => ['contact_ids' => [$oldId]],
           'list_ids' => $chunk,
         ]), 'POST');
-        if (!CcLogic::httpSucceeded((int) $cca->getHttpResponseCode())) {
-          $this->log()->error('Constant Contact (@account) did not take the old contact @id of user @uid off their group lists: HTTP @code. Group email may still reach the old address.', [
-            '@account' => $account,
-            '@uid' => $uid,
-            '@id' => $oldId,
-            '@code' => $cca->getHttpResponseCode(),
-          ]);
+        if (CcLogic::httpSucceeded((int) $cca->getHttpResponseCode())) {
+          $removed = array_merge($removed, $chunk);
+          continue;
         }
+        $this->log()->error('Constant Contact (@account) did not take the old contact @id of user @uid off their group lists: HTTP @code. Group email may still reach the old address.', [
+          '@account' => $account,
+          '@uid' => $uid,
+          '@id' => $oldId,
+          '@code' => $cca->getHttpResponseCode(),
+        ]);
       }
     }
-    $this->log()->notice('Constant Contact (@account): user @uid linked to contact @id; @count group lists requested.', [
+    $this->log()->notice('Constant Contact (@account) change for user @uid: link moved from contact @old to contact @new. Lists added to the new contact: @added. Lists removed from the old contact: @removed.', [
       '@account' => $account,
       '@uid' => $uid,
-      '@id' => $newId,
-      '@count' => $addLists ? count($listIds) : 0,
+      '@old' => $previousId,
+      '@new' => $newId,
+      '@added' => $addLists && $listIds ? implode(', ', $listIds) : 'none',
+      '@removed' => $removed ? implode(', ', $removed) : 'none',
+    ]);
+    return $result;
+  }
+
+  /**
+   * Logs why a user was left alone and returns the result.
+   */
+  protected function skip(string $result, int $uid, string $account, string $reason): string {
+    $this->log()->notice('Constant Contact (@account): user @uid left alone, @reason.', [
+      '@account' => $account,
+      '@uid' => $uid,
+      '@reason' => $reason,
+      '@result' => $result,
     ]);
     return $result;
   }

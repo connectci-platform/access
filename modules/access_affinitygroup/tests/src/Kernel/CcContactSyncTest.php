@@ -128,7 +128,7 @@ class CcContactSyncTest extends KernelTestBase {
     $this->api = $this->fakeApi();
     $this->oodApi = $this->fakeApi();
 
-    $this->sync = new class($this->container->get('database'), $this->container->get('logger.factory'), $this->container->get('queue'), $this->container->get('datetime.time')) extends CcContactSync {
+    $this->sync = new class($this->container->get('database'), $this->container->get('logger.factory'), $this->container->get('queue'), $this->container->get('datetime.time'), $this->container->get('state')) extends CcContactSync {
 
       /**
        * List ids of the user's groups, keyed by account.
@@ -150,6 +150,11 @@ class CcContactSyncTest extends KernelTestBase {
        * @var string[]
        */
       public array $accountList = ['support'];
+
+      /**
+       * {@inheritdoc}
+       */
+      protected int $pause = 0;
 
       /**
        * {@inheritdoc}
@@ -176,6 +181,8 @@ class CcContactSyncTest extends KernelTestBase {
     $apis = ['support' => $this->api, 'openondemand' => $this->oodApi];
     $this->sync->setApiFactory(fn(string $account) => $apis[$account]);
     $this->container->set('access_affinitygroup.cc_contact_sync', $this->sync);
+    // Most tests exercise the worker with changes switched on.
+    $this->container->get('state')->set(CcContactSync::APPLY_STATE, TRUE);
   }
 
   /**
@@ -199,7 +206,7 @@ class CcContactSyncTest extends KernelTestBase {
       public array $calls = [];
 
       /**
-       * HTTP status to fail a step with: READ, SEARCH, PUT, ADD, LISTS, UNLIST.
+       * HTTP status to fail a step with: READ, SEARCH, LIST, PUT, LISTS, UNLIST.
        *
        * @var int[]
        */
@@ -283,6 +290,12 @@ class CcContactSyncTest extends KernelTestBase {
           }
           return $this->contact($m[1]);
         }
+        if ($type === 'GET' && $endpoint === '/contacts?status=all&limit=500') {
+          if ($this->failing('LIST')) {
+            return NULL;
+          }
+          return (object) ['contacts' => array_map(fn($id) => $this->contact($id), array_keys($this->contacts))];
+        }
         if ($type === 'GET' && preg_match('#^/contacts\?.*email=([^&]+)#', $endpoint, $m)) {
           if ($this->failing('SEARCH')) {
             return NULL;
@@ -322,12 +335,7 @@ class CcContactSyncTest extends KernelTestBase {
        * {@inheritdoc}
        */
       public function addContact($firstname, $lastname, $mail) {
-        $this->calls[] = ['ADD', $mail];
-        if ($this->failing('ADD')) {
-          return 0;
-        }
-        $this->contacts[CcContactSyncTest::NEW_ID] = ['email' => $mail, 'status' => 'implicit'];
-        return CcContactSyncTest::NEW_ID;
+        throw new \LogicException('The sync must never create a contact.');
       }
 
     };
@@ -389,6 +397,24 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
+   * Returns the change records logged, oldest first.
+   */
+  protected function changesLogged(): array {
+    return array_values(array_filter($this->logs, fn($l) => str_contains($l['message'], ' change for user ')));
+  }
+
+  /**
+   * Returns the result of each "left alone" line logged.
+   *
+   * @return string[]
+   *   Result constants.
+   */
+  protected function skipsLogged(): array {
+    $skips = array_filter($this->logs, fn($l) => str_contains($l['message'], 'left alone'));
+    return array_values(array_map(fn($l) => $l['context']['@result'], $skips));
+  }
+
+  /**
    * An email change updates the linked contact's address once.
    */
   public function testEmailChangeUpdatesLinkedContact(): void {
@@ -412,20 +438,15 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
-   * A refused update links a new contact and moves the group lists to it.
+   * A refused update changes nothing and is logged; no contact is created.
    */
-  public function testRefusedUpdateRelinksAndMovesGroupLists(): void {
+  public function testRefusedUpdateChangesNothing(): void {
     $user = $this->linkedUser();
     $this->api->fail = ['PUT' => 400];
 
-    $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
-    $this->assertSame([
-      ['PUT', self::OLD_ID, 'new@example.edu'],
-      ['ADD', 'new@example.edu'],
-      ['LISTS', [self::NEW_ID], ['list-a', 'list-b']],
-      ['UNLIST', [self::OLD_ID], ['list-a', 'list-b']],
-    ], $this->api->calls);
-    $this->assertSame(self::NEW_ID, $this->storedId($user));
+    $this->assertSame(['support' => CcContactSync::REFUSED], $this->changeEmailAndSync($user));
+    $this->assertSame([['PUT', self::OLD_ID, 'new@example.edu']], $this->api->calls);
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
     $problems = $this->problems();
     $this->assertCount(1, $problems);
     $this->assertStringContainsString('refused', $problems[0]['message']);
@@ -494,17 +515,28 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
-   * A linked contact that no longer exists is replaced, with its lists.
+   * A linked contact that cannot be found is left alone, with the reason.
    */
-  public function testMissingContactIsReplaced(): void {
+  public function testMissingContactIsLeftAlone(): void {
     $user = $this->linkedUser();
     unset($this->api->contacts[self::OLD_ID]);
 
+    $this->assertSame(['support' => CcContactSync::LEFT_MISSING], $this->changeEmailAndSync($user));
+    $this->assertSame([], $this->api->calls);
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
+    $this->assertSame([CcContactSync::LEFT_MISSING], $this->skipsLogged());
+  }
+
+  /**
+   * A missing linked contact is replaced by one that has the new address.
+   */
+  public function testMissingContactIsRelinkedToExistingOne(): void {
+    $user = $this->linkedUser();
+    unset($this->api->contacts[self::OLD_ID]);
+    $this->api->contacts[self::NEW_ID] = ['email' => 'new@example.edu', 'status' => 'implicit'];
+
     $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
-    $this->assertSame([
-      ['ADD', 'new@example.edu'],
-      ['LISTS', [self::NEW_ID], ['list-a', 'list-b']],
-    ], $this->api->calls);
+    $this->assertSame([['LISTS', [self::NEW_ID], ['list-a', 'list-b']]], $this->api->calls);
     $this->assertSame(self::NEW_ID, $this->storedId($user));
   }
 
@@ -564,7 +596,7 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
-   * A member's own unsubscribe is respected: nothing is created or listed.
+   * A member's own unsubscribe is respected: nothing is changed.
    */
   public function testSelfUnsubscribedContactIsLeftAlone(): void {
     $user = $this->linkedUser();
@@ -577,6 +609,7 @@ class CcContactSyncTest extends KernelTestBase {
     $this->assertSame(['support' => CcContactSync::LEFT_UNSUBSCRIBED], $this->changeEmailAndSync($user));
     $this->assertSame([], $this->api->calls);
     $this->assertSame(self::OLD_ID, $this->storedId($user));
+    $this->assertSame([CcContactSync::LEFT_UNSUBSCRIBED], $this->skipsLogged());
   }
 
   /**
@@ -597,9 +630,9 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
-   * An account-side unsubscribe gets a contact for the new address.
+   * An account-side unsubscribe with no other contact is left alone.
    */
-  public function testAccountUnsubscribedContactIsReplaced(): void {
+  public function testAccountUnsubscribedContactIsLeftAlone(): void {
     $user = $this->linkedUser();
     $this->api->contacts[self::OLD_ID] = [
       'email' => 'old@example.edu',
@@ -607,41 +640,75 @@ class CcContactSyncTest extends KernelTestBase {
       'source' => 'Account',
     ];
 
+    $this->assertSame(['support' => CcContactSync::LEFT_ACCOUNT_UNSUBSCRIBED], $this->changeEmailAndSync($user));
+    $this->assertSame([], $this->api->calls);
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
+  }
+
+  /**
+   * An account-side unsubscribe is relinked to a contact on the new address.
+   *
+   * The old contact was not receiving mail, so it is not taken off lists.
+   */
+  public function testAccountUnsubscribedIsRelinkedToExistingContact(): void {
+    $user = $this->linkedUser();
+    $this->api->contacts[self::OLD_ID] = [
+      'email' => 'old@example.edu',
+      'status' => 'unsubscribed',
+      'source' => 'Account',
+    ];
+    $this->api->contacts[self::NEW_ID] = ['email' => 'new@example.edu', 'status' => 'implicit'];
+
     $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
-    $this->assertSame([
-      ['ADD', 'new@example.edu'],
-      ['LISTS', [self::NEW_ID], ['list-a', 'list-b']],
-    ], $this->api->calls);
+    $this->assertSame([['LISTS', [self::NEW_ID], ['list-a', 'list-b']]], $this->api->calls);
     $this->assertSame(self::NEW_ID, $this->storedId($user));
   }
 
   /**
-   * A contact two users share is not moved; the changing user gets their own.
+   * A contact two users share is not moved, and no contact is created.
    */
   public function testSharedContactIsNotMoved(): void {
     $user = $this->linkedUser();
     $other = $this->linkedUser('housemate');
 
-    $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
-    $types = array_column($this->api->calls, 0);
-    $this->assertNotContains('PUT', $types);
-    $this->assertNotContains('UNLIST', $types);
+    $this->assertSame(['support' => CcContactSync::LEFT_SHARED], $this->changeEmailAndSync($user));
+    $this->assertSame([], $this->api->calls);
     $this->assertSame('old@example.edu', $this->api->contacts[self::OLD_ID]['email']);
-    $this->assertSame(self::NEW_ID, $this->storedId($user));
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
     $this->assertSame(self::OLD_ID, $this->storedId($other));
   }
 
   /**
-   * A rejected create is logged as final and the old link stays.
+   * A relink away from a shared contact leaves that contact on its lists.
    */
-  public function testRejectedCreateKeepsLinkAndLogs(): void {
+  public function testRelinkFromSharedContactKeepsItsLists(): void {
     $user = $this->linkedUser();
-    $this->api->fail = ['PUT' => 400, 'ADD' => 400];
+    $this->linkedUser('housemate');
+    $this->api->contacts[self::NEW_ID] = ['email' => 'new@example.edu', 'status' => 'implicit'];
 
-    $this->assertSame(['support' => CcContactSync::FAILED], $this->changeEmailAndSync($user));
-    $this->assertSame(self::OLD_ID, $this->storedId($user));
-    $this->assertSame('new@example.edu', User::load($user->id())->getEmail());
-    $this->assertCount(2, $this->problems());
+    $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
+    $this->assertSame([['LISTS', [self::NEW_ID], ['list-a', 'list-b']]], $this->api->calls);
+  }
+
+  /**
+   * Every change is logged with what it replaced, so it can be undone.
+   */
+  public function testChangesAreLoggedWithBeforeAndAfter(): void {
+    $user = $this->linkedUser();
+    $this->changeEmailAndSync($user);
+    $change = $this->changesLogged()[0];
+    $this->assertSame('old@example.edu', $change['context']['@old']);
+    $this->assertSame('new@example.edu', $change['context']['@new']);
+    $this->assertSame(self::OLD_ID, $change['context']['@id']);
+
+    $this->logs = [];
+    $this->api->contacts[self::NEW_ID] = ['email' => 'newer@example.edu', 'status' => 'implicit'];
+    $this->changeEmailAndSync($user, 'newer@example.edu');
+    $change = $this->changesLogged()[0];
+    $this->assertSame(self::OLD_ID, $change['context']['@old']);
+    $this->assertSame(self::NEW_ID, $change['context']['@new']);
+    $this->assertSame('list-a, list-b', $change['context']['@added']);
+    $this->assertSame('list-a, list-b', $change['context']['@removed']);
   }
 
   /**
@@ -746,6 +813,27 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
+   * Until switched on, the worker only reports what it would do.
+   */
+  public function testWorkerOnlyReportsUntilSwitchedOn(): void {
+    $this->container->get('state')->delete(CcContactSync::APPLY_STATE);
+    $this->assertFalse($this->sync->writesEnabled(), 'Off is the default.');
+    $user = $this->linkedUser();
+    $this->api->contacts[self::NEW_ID] = ['email' => 'new@example.edu', 'status' => 'implicit'];
+    $user->setEmail('new@example.edu')->save();
+
+    $worker = $this->container->get('plugin.manager.queue_worker')->createInstance(CcContactSync::QUEUE);
+    $worker->processItem(['uid' => (int) $user->id(), 'queued' => 1]);
+
+    $this->assertSame([], $this->api->calls);
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
+    $reports = array_values(array_filter($this->logs, fn($l) => str_contains($l['message'], 'report-only')));
+    $this->assertCount(1, $reports);
+    $this->assertSame(CcContactSync::RELINKED, $reports[0]['context']['@result']);
+    $this->assertSame((int) $user->id(), $reports[0]['context']['@uid']);
+  }
+
+  /**
    * The worker asks for a later retry, and gives up after a day.
    */
   public function testWorkerRetriesThenGivesUp(): void {
@@ -766,6 +854,132 @@ class CcContactSyncTest extends KernelTestBase {
     $worker->processItem(['uid' => (int) $user->id(), 'queued' => $now - CcContactSyncWorker::GIVE_UP_AFTER - 1]);
     $gaveUp = array_filter($this->logs, fn($l) => str_contains($l['message'], 'given up'));
     $this->assertCount(1, $gaveUp);
+  }
+
+  /**
+   * Creates users whose contacts are still on an old address.
+   *
+   * @return \Drupal\user\Entity\User[]
+   *   The users, in uid order.
+   */
+  protected function staleMembers(int $count): array {
+    $users = [];
+    for ($n = 1; $n <= $count; $n++) {
+      $id = sprintf('aaaaaaaa-0000-0000-0000-%012d', $n);
+      $this->api->contacts[$id] = ['email' => "old$n@example.edu", 'status' => 'implicit'];
+      $user = User::create([
+        'name' => "stale$n",
+        'mail' => "new$n@example.edu",
+        'status' => 1,
+        'field_constant_contact_id' => json_encode(['test' => '', 'openondemand' => '', 'support' => $id]),
+      ]);
+      $user->save();
+      $users[] = $user;
+    }
+    return $users;
+  }
+
+  /**
+   * Runs the repair and returns its counts.
+   *
+   * @return array<string, int>
+   *   Counts keyed by "account: result".
+   */
+  protected function repair(bool $apply, int $limit = 25, int $max = 500): array {
+    return $this->sync->repair($apply, $limit, $max, function (string $line): void {});
+  }
+
+  /**
+   * The repair dry run reports every stale user and changes nothing.
+   */
+  public function testRepairDryRunChangesNothing(): void {
+    $this->staleMembers(3);
+    $this->linkedUser();
+
+    $this->assertSame(['support: updated' => 3], $this->repair(FALSE, 1));
+    $this->assertSame([], $this->api->calls);
+    $summary = array_values(array_filter($this->logs, fn($l) => str_contains($l['message'], 'email repair')));
+    $this->assertCount(1, $summary);
+    $this->assertSame(3, $summary[0]['context']['@differ']);
+    $this->assertSame('would change', $summary[0]['context']['@verb']);
+  }
+
+  /**
+   * An applied repair changes no more users than the limit.
+   */
+  public function testRepairStopsAtTheLimit(): void {
+    $this->staleMembers(3);
+
+    $this->assertSame(['support: updated' => 2], $this->repair(TRUE, 2));
+    $this->assertCount(2, $this->api->calls);
+    $this->assertSame(['support: updated' => 1], $this->repair(TRUE, 2), 'A second run finishes the rest.');
+    $this->assertSame([], $this->repair(TRUE, 2), 'A third run finds nothing to do.');
+  }
+
+  /**
+   * Users who are left alone do not use up the limit.
+   */
+  public function testRepairLimitCountsOnlyChanges(): void {
+    $users = $this->staleMembers(3);
+    $first = json_decode($users[0]->get('field_constant_contact_id')->value, TRUE)['support'];
+    $this->api->contacts[$first]['status'] = 'unsubscribed';
+    $this->api->contacts[$first]['source'] = 'Contact';
+
+    $this->assertSame([
+      'support: left_unsubscribed' => 1,
+      'support: updated' => 2,
+    ], $this->repair(TRUE, 2));
+  }
+
+  /**
+   * More stale users than is plausible stops the run before any change.
+   */
+  public function testRepairDoesNothingWhenTooManyDiffer(): void {
+    $this->staleMembers(4);
+
+    $this->assertSame([], $this->repair(TRUE, 25, 3));
+    $this->assertSame([], $this->api->calls);
+    $errors = array_filter($this->logs, fn($l) => $l['level'] <= 3 && str_contains($l['message'], 'did nothing'));
+    $this->assertCount(1, $errors);
+  }
+
+  /**
+   * A failed read of the contacts stops the run before any change.
+   */
+  public function testRepairDoesNothingWhenContactsCannotBeRead(): void {
+    $this->staleMembers(2);
+    $this->api->fail = ['LIST' => 500];
+
+    $this->assertSame([], $this->repair(TRUE));
+    $this->assertSame([], $this->api->calls);
+    $errors = array_filter($this->logs, fn($l) => $l['level'] <= 3 && str_contains($l['message'], 'did nothing'));
+    $this->assertCount(1, $errors);
+  }
+
+  /**
+   * Deleted and unknown contacts are never candidates for repair.
+   */
+  public function testRepairIgnoresDeletedAndUnknownContacts(): void {
+    $users = $this->staleMembers(2);
+    $ids = array_map(fn($u) => json_decode($u->get('field_constant_contact_id')->value, TRUE)['support'], $users);
+    $this->api->contacts[$ids[0]]['deleted'] = TRUE;
+    unset($this->api->contacts[$ids[1]]);
+
+    $this->assertSame([], $this->repair(TRUE));
+    $this->assertSame([], $this->api->calls);
+  }
+
+  /**
+   * A run of failures stops the repair and is logged as an error.
+   */
+  public function testRepairStopsAfterRepeatedFailures(): void {
+    $this->staleMembers(8);
+    $this->api->fail = ['PUT' => 500];
+
+    $this->assertSame(['support: retry' => CcContactSync::REPAIR_MAX_FAILURES], $this->repair(TRUE));
+    $this->assertCount(CcContactSync::REPAIR_MAX_FAILURES, $this->api->calls);
+    $errors = array_filter($this->logs, fn($l) => $l['level'] <= 3 && str_contains($l['message'], 'email repair'));
+    $this->assertCount(1, $errors);
   }
 
 }

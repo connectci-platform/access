@@ -16,7 +16,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 /**
  * Moves a user's Constant Contact contact to their new email address.
  *
- * Items are queued when a user's email changes. See CcContactSync.
+ * Items are queued when a user's email changes. See CcContactSync. Until
+ * CcContactSync::APPLY_STATE is switched on, each item is only reported.
  */
 #[QueueWorker(
   id: CcContactSync::QUEUE,
@@ -97,6 +98,17 @@ final class CcContactSyncWorker extends QueueWorkerBase implements ContainerFact
     /** @var \Drupal\user\UserInterface|null $user */
     $user = $uid ? $this->entityTypeManager->getStorage('user')->load($uid) : NULL;
     if (!$user) {
+      return;
+    }
+    if (!$this->sync->writesEnabled()) {
+      // Report-only mode: say what would happen and change nothing.
+      foreach ($this->sync->sync($user, TRUE) as $account => $result) {
+        $this->loggerFactory->get('access_affinitygroup')->notice('Constant Contact email sync is report-only: user @uid (@account) would be "@result". Nothing was changed.', [
+          '@uid' => $uid,
+          '@account' => $account,
+          '@result' => $result,
+        ]);
+      }
       return;
     }
     $before = $user->get('field_constant_contact_id')->value;
