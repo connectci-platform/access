@@ -61,7 +61,9 @@ class CcContactSync {
   const LEFT_UNSUBSCRIBED = 'left_unsubscribed';
 
   /**
-   * The new address belongs to a deleted contact, which is not revived.
+   * The linked contact, or the one on the new address, was deleted.
+   *
+   * A deleted contact is never revived or replaced.
    */
   const LEFT_DELETED = 'left_deleted';
 
@@ -190,8 +192,13 @@ class CcContactSync {
       // Unreadable is not the same as gone. Change nothing for now.
       return $this->retry($uid, $account, 'read contact', $cca);
     }
-    // A deleted contact is on no lists, so it is as good as gone.
-    $usable = $linked && empty($linked->deleted_at);
+    if ($linked && !empty($linked->deleted_at)) {
+      // Someone deleted this contact in Constant Contact, perhaps at the
+      // member's request. Replacing it would undo that.
+      return self::LEFT_DELETED;
+    }
+    // Only a contact Constant Contact has no record of at all is replaced.
+    $usable = (bool) $linked;
     $linkedUnsubscribed = FALSE;
     if ($usable) {
       if (strcasecmp($linked->email_address->address ?? '', $mail) === 0) {

@@ -509,15 +509,15 @@ class CcContactSyncTest extends KernelTestBase {
   }
 
   /**
-   * A deleted linked contact is not revived by an update; it is replaced.
+   * A deleted linked contact is left deleted: not revived, not replaced.
    */
-  public function testDeletedLinkedContactIsReplacedNotRevived(): void {
+  public function testDeletedLinkedContactIsLeftAlone(): void {
     $user = $this->linkedUser();
     $this->api->contacts[self::OLD_ID]['deleted'] = TRUE;
 
-    $this->assertSame(['support' => CcContactSync::RELINKED], $this->changeEmailAndSync($user));
-    $this->assertNotContains('PUT', array_column($this->api->calls, 0));
-    $this->assertSame(self::NEW_ID, $this->storedId($user));
+    $this->assertSame(['support' => CcContactSync::LEFT_DELETED], $this->changeEmailAndSync($user));
+    $this->assertSame([], $this->api->calls);
+    $this->assertSame(self::OLD_ID, $this->storedId($user));
   }
 
   /**

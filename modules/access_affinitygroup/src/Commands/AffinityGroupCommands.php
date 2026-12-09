@@ -472,10 +472,11 @@ class AffinityGroupCommands extends DrushCommands {
    * Repairs users whose Constant Contact contact has an old email address.
    *
    * Finds users whose stored contact has a different address than their
-   * account, or no longer exists, and brings each one in line: the contact's
-   * address is updated, or the user is linked to the contact that has their
-   * address. A member who unsubscribed themselves is left alone. Reports
-   * only, unless --apply is given. Safe to run again.
+   * account, and brings each one in line: the contact's address is updated,
+   * or the user is linked to the contact that has their address. A member
+   * who unsubscribed themselves is left alone. Users whose contact was
+   * deleted in Constant Contact, or is not found, are counted and left
+   * alone. Reports only, unless --apply is given. Safe to run again.
    *
    * @param array $options
    *   The command options.
@@ -518,10 +519,8 @@ class AffinityGroupCommands extends DrushCommands {
           return;
         }
         foreach ($resp->contacts ?? [] as $contact) {
-          // A deleted contact counts as missing.
-          if (empty($contact->deleted_at)) {
-            $mailById[$contact->contact_id] = strtolower($contact->email_address->address ?? '');
-          }
+          // FALSE marks a contact that was deleted in Constant Contact.
+          $mailById[$contact->contact_id] = empty($contact->deleted_at) ? strtolower($contact->email_address->address ?? '') : FALSE;
         }
         // The next link starts with the API version, which apiCall() adds.
         $endpoint = !empty($resp->_links->next->href) ? substr($resp->_links->next->href, 3) : NULL;
@@ -530,22 +529,27 @@ class AffinityGroupCommands extends DrushCommands {
 
       $differs = 0;
       $missing = 0;
+      $deleted = 0;
       foreach ($rows as $row) {
         $ids = json_decode((string) $row->ids, TRUE);
         $id = is_array($ids) ? ($ids[$account] ?? '') : '';
         if (!is_string($id) || strlen($id) != 36) {
           continue;
         }
+        // Deleted and unknown contacts are reported, never repaired: a
+        // contact may have been deleted on purpose.
         if (!isset($mailById[$id])) {
           $missing++;
-          $uids[$row->uid] = TRUE;
+        }
+        elseif ($mailById[$id] === FALSE) {
+          $deleted++;
         }
         elseif ($mailById[$id] !== strtolower((string) $row->mail)) {
           $differs++;
           $uids[$row->uid] = TRUE;
         }
       }
-      $this->output()->writeln("$account: contacts read " . count($mailById) . ", email differs $differs, contact missing $missing");
+      $this->output()->writeln("$account: contacts read " . count($mailById) . ", email differs $differs, contact deleted $deleted (left alone), contact not found $missing (left alone)");
     }
 
     $uids = array_keys($uids);
