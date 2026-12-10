@@ -673,6 +673,10 @@ function access_misc_deploy_navigation_shortcuts() {
 
 /**
  * Restores the Ban IPs saved by update 10046 into Advanced Ban.
+ *
+ * Fallback: access_misc_modules_installed() normally restores the IPs when
+ * Advanced Ban is installed. If Advanced Ban is not installed yet, this does
+ * nothing and leaves the saved IPs in state for that hook.
  */
 function access_misc_deploy_advban_migration() {
   $result = AdvbanMigration::restoreIps();

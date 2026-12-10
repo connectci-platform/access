@@ -8,8 +8,11 @@ namespace Drupal\access_misc;
  * Config import uninstalls core Ban (dropping its ban_ip table) before it
  * installs Advanced Ban, so advban_install() has nothing left to copy. Instead
  * access_misc_update_10046() runs during updb, while Ban is still installed,
- * and parks the IPs in state. access_misc_deploy_advban_migration() then
- * restores them into advban_ip once Advanced Ban is available.
+ * and parks the IPs in state. access_misc_modules_installed() then restores
+ * them into advban_ip the moment Advanced Ban is installed, whenever that
+ * happens relative to the update. access_misc_deploy_advban_migration()
+ * remains as a fallback for environments where Advanced Ban is already
+ * installed when the deploy hook runs.
  */
 class AdvbanMigration {
 
@@ -19,7 +22,7 @@ class AdvbanMigration {
   const LIMIT = 700;
 
   /**
-   * State key holding the IPs between the update hook and the deploy hook.
+   * State key holding the IPs between the update hook and the restore.
    */
   const STATE_KEY = 'access_misc.advban_migration_ips';
 
@@ -71,7 +74,7 @@ class AdvbanMigration {
     }
 
     if (!\Drupal::hasService('advban.ip_manager')) {
-      $logger->warning('Advanced Ban is not available; the saved Ban IPs were not migrated and remain in state.');
+      $logger->warning('Advanced Ban is not installed yet; the saved Ban IPs remain in state and will be restored when Advanced Ban is installed.');
       return $result;
     }
 
