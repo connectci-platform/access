@@ -2,18 +2,19 @@
 
 namespace Drupal\access_shortcodes\Plugin\Shortcode;
 
-use Drupal\Core\Language\Language;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\shortcode\Attribute\Shortcode;
 use Drupal\shortcode\Plugin\ShortcodeBase;
 
 /**
  * Provides a shortcode for icon blocks.
- *
- * @Shortcode(
- *   id = "icon_block",
- *   title = @Translation("Icon Block"),
- *   description = @Translation("Builds a div with an icon and a title.")
- * )
  */
+#[Shortcode(
+  id: 'icon_block',
+  title: new TranslatableMarkup('Icon Block'),
+  description: new TranslatableMarkup('Builds a div with an icon and a title.'),
+)]
 class IconBlockShortcode extends ShortcodeBase {
 
   /**
@@ -25,8 +26,11 @@ class IconBlockShortcode extends ShortcodeBase {
    *   The text between the shortcode tags.
    * @param string $langcode
    *   The language code.
+   *
+   * @return string
+   *   The rendered shortcode markup.
    */
-  public function process(array $attributes, $text, $langcode = Language::LANGCODE_NOT_SPECIFIED) {
+  public function process(array $attributes, string $text, string $langcode = LanguageInterface::LANGCODE_NOT_SPECIFIED): string {
     $attributes = $this->getAttributes([
       'img' => '',
       'alt' => '',
@@ -69,7 +73,7 @@ class IconBlockShortcode extends ShortcodeBase {
    */
   public function tips($long = FALSE) {
     $output = [];
-    $output[] = '<p><strong>' . $this->t('[icon_box img="image url" alt="alt text for image" title="Your title here" text="Your text here" link="Link for icon box" boxed="boxed" btnLink="https://example.com" btnText="Optional button Link"][/icon_box]') . '</strong> ';
+    $output[] = '<p><strong>' . $this->t('[icon_block img="image url" alt="alt text for image" title="Your title here" text="Your text here" link="Link for icon box" boxed="boxed" btnLink="https://example.com" btnText="Optional button Link"][/icon_block]') . '</strong> ';
     if ($long) {
       $output[] = $this->t('Builds an icon box with the image that you specify and the title text.') . '</p>';
     }

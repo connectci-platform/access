@@ -2,18 +2,19 @@
 
 namespace Drupal\access_shortcodes\Plugin\Shortcode;
 
-use Drupal\Core\Language\Language;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\shortcode\Attribute\Shortcode;
 use Drupal\shortcode\Plugin\ShortcodeBase;
 
 /**
- * Provides a shortcode for accordion blocks.
- *
- * @Shortcode(
- *   id = "square",
- *   title = @Translation("Square"),
- *   description = @Translation("Builds an square content box.")
- * )
+ * Provides a shortcode for square content boxes.
  */
+#[Shortcode(
+  id: 'square',
+  title: new TranslatableMarkup('Square'),
+  description: new TranslatableMarkup('Builds a square content box.'),
+)]
 class SquareShortcode extends ShortcodeBase {
 
   /**
@@ -25,8 +26,11 @@ class SquareShortcode extends ShortcodeBase {
    *   The text between the shortcode tags.
    * @param string $langcode
    *   The language code.
+   *
+   * @return string
+   *   The rendered shortcode markup.
    */
-  public function process(array $attributes, $text, $langcode = Language::LANGCODE_NOT_SPECIFIED) {
+  public function process(array $attributes, string $text, string $langcode = LanguageInterface::LANGCODE_NOT_SPECIFIED): string {
     $attributes = $this->getAttributes([
       'icon' => '',
       'alt' => '',

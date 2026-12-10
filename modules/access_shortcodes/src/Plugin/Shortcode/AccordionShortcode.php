@@ -2,18 +2,19 @@
 
 namespace Drupal\access_shortcodes\Plugin\Shortcode;
 
-use Drupal\Core\Language\Language;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\shortcode\Attribute\Shortcode;
 use Drupal\shortcode\Plugin\ShortcodeBase;
 
 /**
  * Provides a shortcode for accordion blocks.
- *
- * @Shortcode(
- *   id = "accordion",
- *   title = @Translation("Accordion"),
- *   description = @Translation("Builds an accordion with a summary and extended text.")
- * )
  */
+#[Shortcode(
+  id: 'accordion',
+  title: new TranslatableMarkup('Accordion'),
+  description: new TranslatableMarkup('Builds an accordion with a summary and extended text.'),
+)]
 class AccordionShortcode extends ShortcodeBase {
 
   /**
@@ -25,8 +26,11 @@ class AccordionShortcode extends ShortcodeBase {
    *   The text between the shortcode tags.
    * @param string $langcode
    *   The language code.
+   *
+   * @return string
+   *   The rendered shortcode markup.
    */
-  public function process(array $attributes, $text, $langcode = Language::LANGCODE_NOT_SPECIFIED) {
+  public function process(array $attributes, string $text, string $langcode = LanguageInterface::LANGCODE_NOT_SPECIFIED): string {
     $attributes = $this->getAttributes([
       'summary' => '',
       'summarytag' => '',
