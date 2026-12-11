@@ -5,6 +5,7 @@
  */
 
 use Drupal\access_events\Plugin\Util\EventDateConvert;
+use Drupal\access_misc\AdvbanMigration;
 use Drupal\access_misc\Plugin\views\style\ClickSortGuardedTable;
 use Drupal\Component\Utility\Xss;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
@@ -17,6 +18,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\webform\WebformSubmissionInterface;
 use Drupal\file\FileInterface;
 use Drupal\Core\Render\Markup;
+use Drupal\Core\Template\Attribute;
 use Drupal\Core\Url;
 use Drupal\content_moderation_notifications\ContentModerationNotificationInterface;
 use Drupal\taxonomy\Entity\Term;
@@ -2386,3 +2388,62 @@ function _access_misc_build_json_ld($entity) {
 
 
 
+
+/**
+ * Implements hook_navigation_content_top().
+ *
+ * Adds Coffee's "Go to" button to the Navigation sidebar. Coffee only
+ * implements hook_toolbar(), so the button went away when Navigation
+ * replaced Toolbar (D8-3104). Coffee's JS binds its click handler to
+ * .toolbar-icon-coffee on page load, so the button carries that class.
+ */
+function access_misc_navigation_content_top(): array {
+  $item = [
+    '#cache' => ['contexts' => ['user.permissions']],
+  ];
+  if (!\Drupal::moduleHandler()->moduleExists('coffee')
+    || !\Drupal::currentUser()->hasPermission('access coffee')) {
+    return ['coffee' => $item];
+  }
+
+  return [
+    'coffee' => $item + [
+      '#type' => 'component',
+      '#component' => 'navigation:toolbar-button',
+      '#props' => [
+        'html_tag' => 'button',
+        'text' => t('Go to'),
+        'icon' => [
+          'pack_id' => 'access_misc',
+          'icon_id' => 'coffee-search',
+        ],
+        // Hides the label when the sidebar is collapsed, like menu items.
+        'modifiers' => ['collapsible'],
+        'extra_classes' => ['toolbar-icon-coffee'],
+        'attributes' => new Attribute([
+          'type' => 'button',
+          'data-drupal-tooltip' => t('Go to (Alt+D)'),
+          'data-drupal-tooltip-class' => 'admin-toolbar__tooltip',
+        ]),
+      ],
+      '#attached' => ['library' => ['coffee/drupal.coffee']],
+      '#weight' => -100,
+    ],
+  ];
+}
+
+/**
+ * Implements hook_modules_installed().
+ *
+ * Restores the Ban IPs parked in state by access_misc_update_10046() as soon
+ * as Advanced Ban is installed. Config import uninstalls core Ban before it
+ * installs Advanced Ban, so this may run after the deploy hook has already
+ * been marked done.
+ *
+ * @phpstan-param string[] $modules
+ */
+function access_misc_modules_installed(array $modules, bool $is_syncing): void {
+  if (in_array('advban', $modules, TRUE) && \Drupal::state()->get(AdvbanMigration::STATE_KEY) !== NULL) {
+    AdvbanMigration::restoreIps();
+  }
+}

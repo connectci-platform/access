@@ -44,3 +44,11 @@ services:
     class: Drupal\access_affinitygroup\Service\ProfileService
     arguments:
       - '@datetime.time'
+  access_affinitygroup.cc_contact_sync:
+    class: Drupal\access_affinitygroup\Service\CcContactSync
+    arguments:
+      - '@database'
+      - '@logger.factory'
+      - '@queue'
+      - '@datetime.time'
+      - '@state'

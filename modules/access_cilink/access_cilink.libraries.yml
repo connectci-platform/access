@@ -8,4 +8,5 @@ kb_select_ag:
   dependencies:
     - core/jquery
     - core/drupal
-    - webform/webform.element.select2
+    - core/once
+    - webform/libraries.choices

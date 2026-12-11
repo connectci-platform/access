@@ -2,18 +2,19 @@
 
 namespace Drupal\access_shortcodes\Plugin\Shortcode;
 
-use Drupal\Core\Language\Language;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\shortcode\Attribute\Shortcode;
 use Drupal\shortcode\Plugin\ShortcodeBase;
 
 /**
  * Provides a shortcode for CTA blocks.
- *
- * @Shortcode(
- *   id = "cta_block",
- *   title = @Translation("CTA Block"),
- *   description = @Translation("Builds a Call-to-Action.")
- * )
  */
+#[Shortcode(
+  id: 'cta_block',
+  title: new TranslatableMarkup('CTA Block'),
+  description: new TranslatableMarkup('Builds a Call-to-Action.'),
+)]
 class CTABlockShortcode extends ShortcodeBase {
 
   /**
@@ -25,8 +26,11 @@ class CTABlockShortcode extends ShortcodeBase {
    *   The text between the shortcode tags.
    * @param string $langcode
    *   The language code.
+   *
+   * @return string
+   *   The rendered shortcode markup.
    */
-  public function process(array $attributes, $text, $langcode = Language::LANGCODE_NOT_SPECIFIED) {
+  public function process(array $attributes, string $text, string $langcode = LanguageInterface::LANGCODE_NOT_SPECIFIED): string {
     $attributes = $this->getAttributes([
       'heading' => '',
       'bg' => '',
@@ -39,7 +43,11 @@ class CTABlockShortcode extends ShortcodeBase {
       $attributes
     );
 
-    $heading = empty($attributes['heading']) ? 'h2' : $attributes['heading'];
+    // The template prints the heading as a tag name, so only allow h2-h6.
+    $heading = strtolower(trim($attributes['heading']));
+    if (!in_array($heading, ['h2', 'h3', 'h4', 'h5', 'h6'], TRUE)) {
+      $heading = 'h2';
+    }
     $bg = $attributes['bg'];
     $img = $attributes['img'];
     $alt = $attributes['alt'];
@@ -66,12 +74,12 @@ class CTABlockShortcode extends ShortcodeBase {
    */
   public function tips($long = FALSE) {
     $output = [];
-    $output[] = '<p><strong>' . $this->t('[cta_box bg="/path/to/image.jpg" img="optional image url" alt="alt text for image" title="Your title here" btnLink="https://example.com" btnText="Button link"][/cta_box]') . '</strong> ';
+    $output[] = '<p><strong>' . $this->t('[cta_block heading="h2" bg="/path/to/image.jpg" img="optional image url" alt="alt text for image" title="Your title here" btnLink="https://example.com" btnText="Button link"][/cta_block]') . '</strong> ';
     if ($long) {
       $output[] = $this->t('Builds a Call-to-Action.') . '</p>';
     }
     else {
-      $output[] = $this->t('Builds a  Call-to-Action.') . '</p>';
+      $output[] = $this->t('Builds a Call-to-Action.') . '</p>';
     }
 
     return implode(' ', $output);
