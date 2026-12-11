@@ -78,13 +78,13 @@ class ResourcesForAffinityGroup extends BlockBase {
     }
     $field_resources_entity_reference = array_values($field_resources_entity_reference);
 
-    // Only administrators and this group's coordinators see pending resources
-    // and may allow them.
+    // Only administrators, KB PMs and this group's coordinators see pending
+    // resources and may allow them.
     $user = \Drupal::currentUser();
     $roles = $user->getRoles();
     $coordinator_ids = array_map('intval', array_column($node->get('field_coordinator')->getValue(), 'target_id'));
     $is_coordinator = $user->isAuthenticated() && in_array((int) $user->id(), $coordinator_ids, TRUE);
-    $can_allow = in_array('administrator', $roles) || $is_coordinator;
+    $can_allow = in_array('administrator', $roles) || in_array('kb_pm', $roles) || $is_coordinator;
 
     if (array_key_exists(0, $field_resources_entity_reference)) {
       $rendered = '<h2 class="text-white-er text-xl font-semibold border-bottom pb-2 bg-dark-teal py-2 px-4">Knowledge Base Resources</h2>';
@@ -154,8 +154,8 @@ class ResourcesForAffinityGroup extends BlockBase {
             }
 
             if ($submission_data['resource_allowed_on_affinity_group'] == 0) {
-              // Pending resources are visible only to administrators and this
-              // group's coordinators, who also get the Allow link.
+              // Pending resources are visible only to administrators, KB PMs
+              // and this group's coordinators, who also get the Allow link.
               if (!$can_allow) {
                 continue;
               }
