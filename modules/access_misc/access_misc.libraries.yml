@@ -33,7 +33,8 @@ add_select:
   dependencies:
     - core/jquery
     - core/drupal
-    - webform/webform.element.select2
+    - core/once
+    - webform/libraries.choices
 custom_tags:
   css:
     theme:
