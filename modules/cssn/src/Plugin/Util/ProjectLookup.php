@@ -119,6 +119,7 @@ class ProjectLookup {
           'title' => $wf_lookup['project_title'],
           'name' => $project_fields[$project_result->name],
           'status' => $wf_lookup['status'],
+          'approved' => !empty($wf_lookup['approved']),
           'sid' => $project_result->sid,
         ];
       }
@@ -184,6 +185,10 @@ class ProjectLookup {
       $stripe_class = $n % 2 == 0 ? 'bg-light-teal bg-light' : '';
       $title = $project['title'];
       $sid = $project['sid'];
+      // An approved project has a public page. The raw submission page is
+      // limited to staff, the owner and the project's members (D8-3101), so it
+      // is only the fallback for a project that is not approved yet.
+      $url = !empty($project['approved']) ? "/project/$sid" : "/admin/structure/webform/manage/project/submission/$sid";
       $project_status = $project['status'];
       $project_name = $project['name'];
       if (($project_status == 'Recruiting' && $project_name == 'Interested') || $project_name != 'Interested') {
@@ -194,7 +199,7 @@ class ProjectLookup {
         </div>";
         $project_link .= "<li class='py-2 $stripe_class'>
           <div class='text-truncate' style='width: 400px;'>
-            <a href='/admin/structure/webform/manage/project/submission/$sid' class='font-bold underline hover--no-underline hover--text-dark-teal'>$title</a>
+            <a href='$url' class='font-bold underline hover--no-underline hover--text-dark-teal'>$title</a>
           </div>
           <div class='invisible hidden ms-5'>
             $project_name
