@@ -54,17 +54,24 @@ class ProjectLookupDeclinedTest extends KernelTestBase {
    *   the names ProjectLookup::runQuery() looks for, e.g. 'mentor').
    * @param int $uid
    *   The user id to link the submission to.
+   * @param bool $approved
+   *   Whether the project is approved (published).
+   *
+   * @return int
+   *   The submission id.
    */
-  private function createProjectSubmission(string $title, string $status, string $name, int $uid): void {
+  private function createProjectSubmission(string $title, string $status, string $name, int $uid, bool $approved = FALSE): int {
     $submission = WebformSubmission::create([
       'webform_id' => 'project',
       'data' => [
         'project_title' => $title,
         'status' => $status,
+        'approved' => $approved ? 1 : 0,
         $name => $uid,
       ],
     ]);
     $submission->save();
+    return (int) $submission->id();
   }
 
   /**
@@ -86,6 +93,30 @@ class ProjectLookupDeclinedTest extends KernelTestBase {
 
     $this->assertStringContainsString('Recruiting Project', $list);
     $this->assertStringNotContainsString('Declined Project', $list);
+  }
+
+  /**
+   * Tests that an approved project links to its public page.
+   *
+   * The raw submission page is limited to staff, the owner and the project's
+   * members, so it is only used for a project that is not approved yet.
+   */
+  public function testApprovedProjectLinksToPublicPage(): void {
+    Webform::create(['id' => 'project', 'title' => 'Project'])->save();
+
+    $user = $this->createUser();
+
+    $approved = $this->createProjectSubmission('Approved Project', 'Recruiting', 'mentor', (int) $user->id(), TRUE);
+    $pending = $this->createProjectSubmission('Pending Project', 'Recruiting', 'mentor', (int) $user->id());
+
+    $lookup = new ProjectLookup(['mentor' => 'Mentor'], $user->id(), $user->getEmail(), \Drupal::database(), \Drupal::entityTypeManager());
+    $lookup->sortStatusProjects();
+
+    $list = $lookup->getProjectList();
+
+    $this->assertStringContainsString("href='/project/$approved'", $list);
+    $this->assertStringNotContainsString("/manage/project/submission/$approved'", $list);
+    $this->assertStringContainsString("href='/admin/structure/webform/manage/project/submission/$pending'", $list);
   }
 
 }
