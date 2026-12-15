@@ -1,0 +1,32 @@
+services:
+  logger.channel.access_documentation:
+    parent: logger.channel_base
+    arguments: ['access_documentation']
+
+  access_documentation.nav_parser:
+    class: Drupal\access_documentation\Nav\NavParser
+
+  access_documentation.markdown_renderer:
+    class: Drupal\access_documentation\Render\MarkdownRenderer
+
+  access_documentation.github_source:
+    class: Drupal\access_documentation\Source\GitHubDocsSource
+    arguments:
+      - '@http_client'
+      - '@key.repository'
+      - '@config.factory'
+
+  access_documentation.importer:
+    class: Drupal\access_documentation\DocumentationImporter
+    arguments:
+      - '@entity_type.manager'
+      - '@database'
+      - '@lock'
+      - '@state'
+      - '@file_system'
+      - '@file_url_generator'
+      - '@transliteration'
+      - '@logger.channel.access_documentation'
+      - '@access_documentation.nav_parser'
+      - '@access_documentation.markdown_renderer'
+      - '@datetime.time'

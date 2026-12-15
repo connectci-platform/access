@@ -1,0 +1,13 @@
+name: 'Access Documentation'
+type: module
+description: 'Imports MkDocs markdown from a GitHub repository into documentation pages.'
+core_version_requirement: ^10.3 || ^11
+package: Access
+dependencies:
+  - drupal:node
+  - drupal:path
+  - drupal:path_alias
+  - drupal:file
+  - domain:domain_access
+  - key:key
+  - pathauto:pathauto

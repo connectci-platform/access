@@ -1,0 +1,8 @@
+services:
+  access_documentation.commands:
+    class: Drupal\access_documentation\Commands\AccessDocumentationCommands
+    arguments:
+      - '@access_documentation.importer'
+      - '@access_documentation.github_source'
+    tags:
+      - { name: drush.command }
