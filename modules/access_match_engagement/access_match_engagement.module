@@ -430,10 +430,17 @@ function access_match_engagement_update_drupal_message(string $moderation_state)
 
 /**
  * Implements hook_entity_presave().
+ *
+ * Does nothing for syncing nodes (data migration saves).
  */
 function access_match_engagement_entity_presave(EntityInterface $entity): void {
   $type = $entity->bundle();
   if ($type == 'match_engagement' && $entity instanceof NodeInterface) {
+    // Syncing saves (e.g. the account merge rewriting user references) are
+    // data migrations, not editorial saves: skip status, email and badges.
+    if ($entity->isSyncing()) {
+      return;
+    }
     $get_fields = $entity->getFields();
     // Set field_status to moderation_state.
     $moderation_state = $get_fields['moderation_state']->getValue();

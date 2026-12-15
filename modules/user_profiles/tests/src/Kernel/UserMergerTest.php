@@ -96,7 +96,6 @@ class UserMergerTest extends KernelTestBase {
     // are touched.
     $merger = new class(
       $this->container->get('entity_type.manager'),
-      $this->container->get('module_handler'),
       $this->container->get('database'),
       $this->container->get('flag'),
       new NullLogger(),
@@ -166,7 +165,6 @@ class UserMergerTest extends KernelTestBase {
     // failure partway through the merge.
     $failing = new class(
       $this->container->get('entity_type.manager'),
-      $this->container->get('module_handler'),
       $this->container->get('database'),
       $this->container->get('flag'),
       new NullLogger(),
@@ -214,7 +212,6 @@ class UserMergerTest extends KernelTestBase {
   protected function createMerger(): UserMerger {
     return new UserMerger(
       $this->container->get('entity_type.manager'),
-      $this->container->get('module_handler'),
       $this->container->get('database'),
       $this->container->get('flag'),
       new NullLogger(),
