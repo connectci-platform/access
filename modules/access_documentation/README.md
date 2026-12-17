@@ -16,3 +16,9 @@ An import is skipped when the source revision and renderer version match the
 last successful import. Everything is fetched and checked before anything is
 written, and node changes happen in a single database transaction. Pages that
 leave the navigation are unpublished, not deleted.
+
+Imported pages also appear in the `access-documentation` menu. The links are
+derived from each page's parent and weight (`DocumentationMenuLinks`), not
+stored as menu link content, so hand-made links in that menu are never
+touched. The landing page has no link; its children are top-level links. The
+menu is rebuilt by every import that is not skipped.

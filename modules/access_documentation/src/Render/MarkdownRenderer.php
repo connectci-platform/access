@@ -32,7 +32,7 @@ class MarkdownRenderer {
   /**
    * Bumped whenever the output changes, so unchanged sources get re-rendered.
    */
-  const VERSION = 1;
+  const VERSION = 2;
 
   /**
    * Image extensions that may be imported (no SVG: it can carry script).
@@ -119,6 +119,7 @@ class MarkdownRenderer {
     foreach ($xpath->query('//h2') as $h2) {
       $h2->setAttribute('class', 'colored-square colored-square-orange');
     }
+    $this->wrapCodeBlocks($dom, $xpath);
     foreach (iterator_to_array($xpath->query('//table')) as $table) {
       $wrapper = $dom->createElement('div');
       $wrapper->setAttribute('class', 'overflow-x-auto');
@@ -266,6 +267,38 @@ class MarkdownRenderer {
         $new->appendChild($heading->firstChild);
       }
       $heading->parentNode->replaceChild($new, $heading);
+    }
+  }
+
+  /**
+   * Wraps code samples written with single backticks in a pre element.
+   *
+   * The docs use inline code as a block in two ways: alone in a paragraph, or
+   * alone in a cell of a one-column table. Code within a sentence, a list item
+   * or a wider table stays inline. Paragraphs that follow each other are lines
+   * of one sample, so they share one block.
+   */
+  protected function wrapCodeBlocks(\DOMDocument $dom, \DOMXPath $xpath): void {
+    $only_code = 'count(*) = 1 and code and not(text()[normalize-space() != ""])';
+    foreach (iterator_to_array($xpath->query("//td[count(../*) = 1][$only_code]")) as $cell) {
+      $code = $xpath->query('code', $cell)->item(0);
+      $pre = $dom->createElement('pre');
+      $cell->replaceChild($pre, $code);
+      $pre->appendChild($code);
+    }
+
+    $previous = NULL;
+    // The first paragraph of a list item is the item's own text.
+    foreach (iterator_to_array($xpath->query("//p[$only_code][not(parent::li) or preceding-sibling::*]")) as $paragraph) {
+      $code = $xpath->query('code', $paragraph)->item(0);
+      if ($previous && $xpath->query('preceding-sibling::*[1]', $paragraph)->item(0)?->isSameNode($previous)) {
+        $previous->firstChild->appendChild($dom->createTextNode("\n" . $code->textContent));
+        $paragraph->parentNode->removeChild($paragraph);
+        continue;
+      }
+      $previous = $dom->createElement('pre');
+      $paragraph->parentNode->replaceChild($previous, $paragraph);
+      $previous->appendChild($code);
     }
   }
 

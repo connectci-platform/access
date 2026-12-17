@@ -138,6 +138,44 @@ class MarkdownRendererTest extends UnitTestCase {
   }
 
   /**
+   * Code alone in a paragraph becomes a block; neighbors share one.
+   */
+  public function testCodeParagraphsBecomeBlocks(): void {
+    $html = $this->render("Run:\n\n`a <b>`\n\n`c & d`\n\nThen:\n\n`e`\n")->html;
+    $this->assertStringContainsString("<pre><code>a &lt;b&gt;\nc &amp; d</code></pre>", $html);
+    $this->assertStringContainsString('<pre><code>e</code></pre>', $html);
+    $this->assertSame(2, substr_count($html, '<pre>'));
+    $this->assertStringNotContainsString('<p><code>', $html);
+
+    // A step's command is a block inside its list item.
+    $html = $this->render("1. Run:\n\n    `go`\n\n2. Done\n")->html;
+    $this->assertStringContainsString('<pre><code>go</code></pre>', $html);
+
+    // A fenced block is not merged with the paragraph after it.
+    $html = $this->render("```\nx\n```\n\n`y`\n")->html;
+    $this->assertStringContainsString("<pre><code>x\n</code></pre>", $html);
+    $this->assertStringContainsString('<pre><code>y</code></pre>', $html);
+  }
+
+  /**
+   * Code in a one-column table becomes a block, in a wider table it does not.
+   */
+  public function testCodeTableCells(): void {
+    $html = $this->render("| Command |\n|---|\n| `ls -l` |\n")->html;
+    $this->assertStringContainsString('<td><pre><code>ls -l</code></pre></td>', $html);
+    $html = $this->render("| Command | Use |\n|---|---|\n| `ls` | `list` |\n")->html;
+    $this->assertStringNotContainsString('<pre>', $html);
+  }
+
+  /**
+   * Code within text or a list stays inline.
+   */
+  public function testInlineCodeStaysInline(): void {
+    $markdown = "Use `ls` here.\n\n`a` `b`\n\n**`c`**\n\n- `d`\n- `e`\n\nText\n\n* `f`\n\n* `g`\n";
+    $this->assertStringNotContainsString('<pre>', $this->render($markdown)->html);
+  }
+
+  /**
    * Safe external links pass through unchanged.
    */
   public function testExternalLinksKept(): void {
@@ -277,7 +315,7 @@ class MarkdownRendererTest extends UnitTestCase {
    * The version constant exists.
    */
   public function testVersion(): void {
-    $this->assertSame(1, MarkdownRenderer::VERSION);
+    $this->assertSame(2, MarkdownRenderer::VERSION);
   }
 
 }

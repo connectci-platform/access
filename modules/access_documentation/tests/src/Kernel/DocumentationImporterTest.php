@@ -205,6 +205,7 @@ class DocumentationImporterTest extends DocumentationImportTestBase {
       $this->container->get('access_documentation.nav_parser'),
       $this->container->get('access_documentation.markdown_renderer'),
       $this->container->get('datetime.time'),
+      $this->container->get('plugin.manager.menu.link'),
     ) extends DocumentationImporter {
 
       /**

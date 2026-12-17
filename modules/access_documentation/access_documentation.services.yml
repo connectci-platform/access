@@ -30,3 +30,4 @@ services:
       - '@access_documentation.nav_parser'
       - '@access_documentation.markdown_renderer'
       - '@datetime.time'
+      - '@plugin.manager.menu.link'

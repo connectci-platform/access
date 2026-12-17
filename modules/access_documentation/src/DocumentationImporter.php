@@ -13,6 +13,7 @@ use Drupal\Core\File\FileExists;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\Core\Menu\MenuLinkManagerInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\node\NodeInterface;
 use Psr\Log\LoggerInterface;
@@ -58,6 +59,7 @@ class DocumentationImporter {
     protected NavParser $navParser,
     protected MarkdownRenderer $renderer,
     protected TimeInterface $time,
+    protected MenuLinkManagerInterface $menuLinkManager,
   ) {}
 
   /**
@@ -148,6 +150,9 @@ class DocumentationImporter {
     $this->writeImages($images);
     $counts = $this->writeNodes($items, $titles, $html, $aliases, $existing, $revision, $force);
 
+    // Outside the transaction, and before the revision is recorded: if this
+    // throws, the next run is not skipped and retries.
+    $this->menuLinkManager->rebuild();
     $this->state->set(self::STATE_KEY, $stamp);
     $warnings = array_values(array_unique($warnings));
     $result = new ImportResult($counts['created'], $counts['updated'], $counts['unchanged'], $counts['unpublished'], FALSE, $warnings);

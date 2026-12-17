@@ -43,7 +43,7 @@ class GitHubDocsSourceTest extends DocumentationImportTestBase {
    */
   protected function createKey(string $value = self::TOKEN): void {
     Key::create([
-      'id' => 'access_documentation_github',
+      'id' => 'github_documentation',
       'label' => 'GitHub',
       'key_type' => 'authentication',
       'key_provider' => 'config',
@@ -86,11 +86,11 @@ class GitHubDocsSourceTest extends DocumentationImportTestBase {
       $this->fail('Expected an exception.');
     }
     catch (DocsImportException $e) {
-      $this->assertStringContainsString('access_documentation_github', $e->getMessage());
+      $this->assertStringContainsString('github_documentation', $e->getMessage());
     }
     $this->createKey('  ');
     $this->expectException(DocsImportException::class);
-    $this->expectExceptionMessage('access_documentation_github');
+    $this->expectExceptionMessage('github_documentation');
     $this->source([new Response(200, [], '{}')])->getRevision();
   }
 
