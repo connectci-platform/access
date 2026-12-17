@@ -1,0 +1,3 @@
+access_documentation.pages:
+  menu_name: access-documentation
+  deriver: 'Drupal\access_documentation\Plugin\Derivative\DocumentationMenuLinks'
