@@ -1,0 +1,29 @@
+langcode: en
+status: true
+dependencies:
+  module:
+    - access_affinitygroup
+title: 'Ask.CI: refresh stored topics and tags'
+id: access_affinitygroup_askci_refresh
+weight: 0
+module: access_affinitygroup
+callback: 'access_affinitygroup.askci_client:cron'
+scheduler:
+  id: crontab
+  configuration:
+    rules:
+      - '0 */8 * * *'
+    catch_up: 28800
+launcher:
+  id: serial
+  configuration:
+    timeouts:
+      lock_timeout: 3600
+    launcher:
+      thread: 0
+logger:
+  id: database
+  configuration:
+    method: '3'
+    expire: 1209600
+    retain: 1000

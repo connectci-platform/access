@@ -2,15 +2,11 @@
 
 namespace Drupal\access_affinitygroup\Plugin\Block;
 
+use Drupal\access_affinitygroup\AskCiClient;
 use Drupal\Core\Block\BlockBase;
-use Drupal\Core\Cache\Cache;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Link;
-use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
-use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Url;
-use GuzzleHttp\Client;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -25,99 +21,75 @@ class TopAskCiTags extends BlockBase implements
   ContainerFactoryPluginInterface {
 
   /**
-   * The entity type manager.
+   * The Ask.CI client.
    *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   * @var \Drupal\access_affinitygroup\AskCiClient
    */
-  protected $entityTypeManager;
-
-  /**
-   * Invoke renderer.
-   *
-   * @var \Drupal\Core\Routing\RouteMatchInterface
-   */
-  protected $routeMatchInterface;
-
-  /**
-   * The http_client service.
-   *
-   * @var \GuzzleHttp\Client
-   */
-  protected $httpClient;
-
-  /**
-   * Logger Factory.
-   *
-   * @var \Drupal\Core\Logger\LoggerChannelFactoryInterface
-   */
-  protected $loggerFactory;
+  protected $askCiClient;
 
   /**
    * {@inheritdoc}
    *
    * @param \Symfony\Component\DependencyInjection\ContainerInterface $container
    *   Container pulled in.
-   * @param array $configuration
+   * @param array<string, mixed> $configuration
    *   Configuration added.
    * @param string $plugin_id
    *   Plugin_id added.
    * @param mixed $plugin_definition
    *   Plugin_definition added.
    *
-   * @return static
+   * @return self
+   *   The block.
    */
   public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): self {
     return new self(
       $configuration,
       $plugin_id,
       $plugin_definition,
-      $container->get('entity_type.manager'),
-      $container->get('current_route_match'),
-      $container->get('http_client'),
-      $container->get('logger.factory'),
+      $container->get('access_affinitygroup.askci_client'),
     );
   }
 
   /**
    * Construct object.
+   *
+   * @param array<string, mixed> $configuration
+   *   The block configuration.
+   * @param string $plugin_id
+   *   The plugin id.
+   * @param mixed $plugin_definition
+   *   The plugin definition.
+   * @param \Drupal\access_affinitygroup\AskCiClient $askci_client
+   *   The Ask.CI client.
    */
   public function __construct(
-                              array $configuration,
-                              $plugin_id,
-                              $plugin_definition,
-                              EntityTypeManagerInterface $entity_type_manager,
-                              RouteMatchInterface $route_match_interface,
-                              Client $http_client,
-                              LoggerChannelFactoryInterface $logger_interface
+    array $configuration,
+    $plugin_id,
+    $plugin_definition,
+    AskCiClient $askci_client,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-    $this->entityTypeManager = $entity_type_manager;
-    $this->routeMatchInterface = $route_match_interface;
-    $this->httpClient = $http_client;
-    $this->loggerFactory = $logger_interface->get('access_askci');
+    $this->askCiClient = $askci_client;
   }
 
   /**
    * {@inheritdoc}
+   *
+   * Reads the stored Ask.CI copy only; never calls Ask.CI.
+   *
+   * @return array<string, mixed>
+   *   The render array.
    */
   public function build() {
-    $html = [];
-    // Api call for grabbing the latest from Ask.CI Discourse.
-    $latest = "https://ask.cyberinfrastructure.org/latest.json";
-    $client = $this->httpClient;
-    try {
-      $request = $client->get($latest);
-      $result = $request->getBody()->getContents();
+    $cache = ['tags' => [AskCiClient::LATEST_TAG]];
+    $tags = array_slice($this->askCiClient->getTopTags(), 0, 10);
+    if (!$tags) {
+      return ['#cache' => $cache];
     }
-    catch (RequestException $e) {
-      $this->loggerFactory->error($e);
-    }
-    $result = json_decode($result);
-    $tags = $result->topic_list->top_tags;
-    $tags = array_slice($tags, 0, 10);
-    $output = '<ul class="flex flex-wrap">';
-    foreach ($tags as $tag) {
-      $tag_name = is_object($tag) ? $tag->name : (is_array($tag) ? $tag['name'] : $tag);
+
+    $items = [];
+    foreach ($tags as $tag_name) {
       $options = [
         'attributes' => [
           'class' => [
@@ -125,41 +97,19 @@ class TopAskCiTags extends BlockBase implements
           ],
         ],
       ];
-      $url = Url::fromUri("https://ask.cyberinfrastructure.org/tag/$tag_name", $options);
+      $url = Url::fromUri(AskCiClient::BASE_URL . '/tag/' . rawurlencode($tag_name), $options);
       $external_link = Link::fromTextAndUrl($tag_name, $url)->toString();
-      $output .= "<li class='ps-0 mt-0 list-none'>$external_link</li>";
+      $items[] = "<li class='ps-0 mt-0 list-none'>$external_link</li>";
     }
-    $output .= '</ul>';
     $ask_title = $this->t('Popular tags on Ask.CI');
-    $ask_title = "<h4 class='mt-8'>$ask_title</h4>";
 
-    $html['ask-ci'] = [
-      '#prefix' => $ask_title,
-      '#markup' => $output,
-      // Expire in one day in seconds.
-      '#cache' => ["max-age" => 86400],
+    return [
+      'ask-ci' => [
+        '#prefix' => "<h4 class='mt-8'>$ask_title</h4>",
+        '#markup' => '<ul class="flex flex-wrap">' . implode('', $items) . '</ul>',
+      ],
+      '#cache' => $cache,
     ];
-
-    return $html;
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function getCacheTags() {
-    if ($node = $this->routeMatchInterface->getParameter('node')) {
-      return Cache::mergeTags(parent::getCacheTags(), ['node:' . $node->id()]);
-    }
-    else {
-      return parent::getCacheTags();
-    }
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function getCacheContexts() {
-    return Cache::mergeContexts(parent::getCacheContexts(), ['route']);
   }
 
 }
