@@ -1370,3 +1370,33 @@ function access_affinitygroup_update_10018(): string {
 
   return $message;
 }
+
+/**
+ * Seeds the stored Ask.CI topics and tags (D8-3146).
+ *
+ * The Ask.CI blocks now read only the copy in key_value, which cron fills on
+ * live every 8 hours. This fetches every category and the top tags once, on
+ * every environment (not just live), so no block is empty while waiting for
+ * cron or for a database with the data. A failed fetch logs a warning and
+ * does not fail updb; cron on live retries.
+ */
+function access_affinitygroup_update_10019(): string {
+  /** @var \Drupal\access_affinitygroup\AskCiClient $client */
+  $client = \Drupal::service('access_affinitygroup.askci_client');
+  try {
+    $results = $client->refreshAll(TRUE);
+  }
+  catch (\Throwable $e) {
+    \Drupal::logger('access_askci')->warning('Update 10019: Ask.CI seed failed: @message', ['@message' => $e->getMessage()]);
+    return 'Ask.CI seed failed; cron on live will retry. See the access_askci log.';
+  }
+  $failed = array_keys(array_filter($results, fn($ok) => !$ok));
+  if ($failed) {
+    \Drupal::logger('access_askci')->warning('Update 10019: Ask.CI seed failed for: @keys', ['@keys' => implode(', ', $failed)]);
+  }
+  $message = sprintf('Seeded %d of %d Ask.CI entries.', count($results) - count($failed), count($results));
+  if ($failed) {
+    $message .= ' Failed: ' . implode(', ', $failed) . '.';
+  }
+  return $message;
+}

@@ -3,3 +3,9 @@ services:
     class: \Drupal\access_affinitygroup\Commands\AffinityGroupCommands
     tags:
       - { name: drush.command }
+  access_affinitygroup.askci_commands:
+    class: \Drupal\access_affinitygroup\Commands\AskCiCommands
+    arguments:
+      - '@access_affinitygroup.askci_client'
+    tags:
+      - { name: drush.command }

@@ -29,6 +29,7 @@
  * title changes.
  */
 
+use Drupal\access_affinitygroup\AskCiClient;
 use Drupal\access_affinitygroup\CcLogic;
 use Drupal\access_affinitygroup\Plugin\AllocationsUsersImport;
 use Drupal\access_affinitygroup\Plugin\ConstantContactApi;
@@ -40,6 +41,7 @@ use Drupal\Component\Utility\Xss;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Cache\RefinableCacheableDependencyInterface;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
+use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\Core\Url;
 use Drupal\Core\Datetime\DrupalDateTime;
 use Drupal\Core\Entity\EntityInterface;
@@ -2245,4 +2247,79 @@ function access_affinitygroup_form_user_form_alter(array &$form, FormStateInterf
  */
 function _access_affinitygroup_consent_entity_builder(string $entity_type, UserInterface $user, array &$form, FormStateInterface $form_state): void {
   \Drupal::service('access_affinitygroup.profile')->stampFormChoice($user);
+}
+
+/**
+ * Implements hook_node_insert().
+ */
+function access_affinitygroup_node_insert(NodeInterface $node): void {
+  _access_affinitygroup_askci_prime_category($node);
+}
+
+/**
+ * Implements hook_node_update().
+ */
+function access_affinitygroup_node_update(NodeInterface $node): void {
+  _access_affinitygroup_askci_prime_category($node);
+}
+
+/**
+ * Fetches a newly linked Ask.CI category so its block is not empty for hours.
+ *
+ * Runs only when field_ask_ci_locale changed, the category has no stored
+ * entry yet, and this environment may fetch (live). A failed fetch is logged
+ * by the client and never fails the save.
+ */
+function _access_affinitygroup_askci_prime_category(NodeInterface $node): void {
+  if ($node->bundle() !== 'affinity_group' || !$node->hasField('field_ask_ci_locale')) {
+    return;
+  }
+  $cid = AskCiClient::parseCid($node->get('field_ask_ci_locale')->uri);
+  if (!$cid) {
+    return;
+  }
+  $original = $node->getOriginal();
+  if ($original instanceof NodeInterface && $original->hasField('field_ask_ci_locale')
+    && AskCiClient::parseCid($original->get('field_ask_ci_locale')->uri) === $cid) {
+    return;
+  }
+  /** @var \Drupal\access_affinitygroup\AskCiClient $client */
+  $client = \Drupal::service('access_affinitygroup.askci_client');
+  if (!$client->isFetchEnabled() || $client->hasCategory($cid)) {
+    return;
+  }
+  $client->refreshCategory($cid);
+}
+
+/**
+ * Implements hook_runtime_requirements().
+ *
+ * On live (where cron fetches), warns when a stored Ask.CI entry is stale.
+ */
+function access_affinitygroup_runtime_requirements(): array {
+  /** @var \Drupal\access_affinitygroup\AskCiClient $client */
+  $client = \Drupal::service('access_affinitygroup.askci_client');
+  if (!$client->isFetchEnabled()) {
+    return [];
+  }
+  $stale = $client->getStaleKeys();
+  if (!$stale) {
+    return [
+      'access_affinitygroup_askci' => [
+        'title' => t('Ask.CI stored data'),
+        'value' => t('Up to date'),
+        'severity' => RequirementSeverity::OK,
+      ],
+    ];
+  }
+  return [
+    'access_affinitygroup_askci' => [
+      'title' => t('Ask.CI stored data'),
+      'value' => t('Stale'),
+      'description' => t('These Ask.CI entries have not been fetched in over 48 hours: @keys. Check the access_askci log and the access_affinitygroup_askci_refresh cron job, or run drush askci:refresh.', [
+        '@keys' => implode(', ', $stale),
+      ]),
+      'severity' => RequirementSeverity::Warning,
+    ],
+  ];
 }

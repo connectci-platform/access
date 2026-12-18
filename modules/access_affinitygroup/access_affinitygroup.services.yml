@@ -52,3 +52,12 @@ services:
       - '@queue'
       - '@datetime.time'
       - '@state'
+  access_affinitygroup.askci_client:
+    class: Drupal\access_affinitygroup\AskCiClient
+    arguments:
+      - '@http_client'
+      - '@keyvalue'
+      - '@cache_tags.invalidator'
+      - '@logger.factory'
+      - '@datetime.time'
+      - '@entity_type.manager'
