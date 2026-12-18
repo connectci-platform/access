@@ -12,6 +12,7 @@ use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
 use Drupal\Core\Entity\EntityFormInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\SynchronizableInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Form\FormStateInterface;
@@ -691,8 +692,15 @@ function _ccmnet_send_new_user_notification(EntityInterface $entity): void {
 
 /**
  * Implements hook_entity_presave().
+ *
+ * Does nothing for syncing entities (data migration saves).
  */
 function ccmnet_entity_presave(EntityInterface $entity): void {
+  // Syncing saves (e.g. the account merge rewriting user references) are data
+  // migrations, not editorial changes: no badges and no emails.
+  if ($entity instanceof SynchronizableInterface && $entity->isSyncing()) {
+    return;
+  }
   $original = $entity->original ?? NULL;
   if ($entity->bundle() == 'mentorship_engagement' && $entity instanceof NodeInterface && $original instanceof ContentEntityInterface) {
     // Give badge to mentor or Mentee.

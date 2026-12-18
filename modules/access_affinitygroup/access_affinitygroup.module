@@ -215,6 +215,7 @@ function access_affinitygroup_entity_view(array &$build, EntityInterface $entity
  *    we call api to create the email list,
  *    update AG Leader roles for added or removed coordinators,
  *    Ensure every Affinity Group name has a corresponding taxonomy term.
+ *    Skipped entirely when the entity is syncing (data migration saves).
  */
 function access_affinitygroup_entity_presave(EntityInterface $entity) {
 
@@ -244,6 +245,11 @@ function access_affinitygroup_entity_presave(EntityInterface $entity) {
       removeBlockedAG($taxonomyId, $userDetails);
     } else {
       // Case 2: Affinity group edit was saved by admin user.
+      // A syncing save (e.g. the account merge rewriting user references) is
+      // a data migration, not an editorial save, so skip all side effects.
+      if ($entity instanceof \Drupal\Core\Entity\SynchronizableInterface && $entity->isSyncing()) {
+        return;
+      }
       // slug is a required field.
       $x = $entity->get('field_group_slug')->getValue()[0]['value'];
       $entity->set('field_group_slug', strtolower(trim($x)));

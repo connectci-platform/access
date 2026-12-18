@@ -11,6 +11,7 @@ use Drupal\Component\Utility\UrlHelper;
 use Drupal\Core\Datetime\DrupalDateTime;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\SynchronizableInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Component\Utility\Html;
 use Drupal\Core\Render\Markup;
@@ -535,6 +536,11 @@ function access_news_entity_insert(EntityInterface $entity): void {
  * Groups, if requested.
  */
 function access_news_entity_update(EntityInterface $node): void {
+  // A syncing save (e.g. an account merge rewriting ownership) is not an
+  // editorial event, so it must never email an Affinity Group.
+  if ($node instanceof SynchronizableInterface && $node->isSyncing()) {
+    return;
+  }
 
   $type = $node->bundle();
   if ($type != 'access_news') {
