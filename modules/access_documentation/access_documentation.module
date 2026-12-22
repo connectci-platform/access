@@ -1,0 +1,66 @@
+<?php
+
+/**
+ * @file
+ * Hooks for the ACCESS documentation importer.
+ */
+
+use Drupal\Core\Cache\CacheableMetadata;
+use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
+use Drupal\node\NodeInterface;
+
+/**
+ * Implements hook_entity_extra_field_info().
+ */
+function access_documentation_entity_extra_field_info(): array {
+  $extra['node']['documentation_page']['display']['documentation_children'] = [
+    'label' => t('Child pages'),
+    'description' => t('Links to the published pages directly below this one.'),
+    'weight' => 10,
+    'visible' => TRUE,
+  ];
+  return $extra;
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_view() for node entities.
+ */
+function access_documentation_node_view(array &$build, NodeInterface $node, EntityViewDisplayInterface $display, string $view_mode): void {
+  if ($node->bundle() !== 'documentation_page' || !$display->getComponent('documentation_children')) {
+    return;
+  }
+
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  // New, retitled or unpublished siblings must refresh this list.
+  $cache = new CacheableMetadata();
+  $cache->addCacheTags(['node_list:documentation_page']);
+
+  $items = [];
+  $ids = $storage->getQuery()
+    ->accessCheck(FALSE)
+    ->condition('type', 'documentation_page')
+    ->condition('status', 1)
+    ->condition('field_doc_parent', $node->id())
+    ->sort('field_doc_weight')
+    ->sort('nid')
+    ->execute();
+  foreach ($storage->loadMultiple($ids) as $child) {
+    $access = $child->access('view', NULL, TRUE);
+    $cache->addCacheableDependency($access);
+    if ($access->isAllowed()) {
+      $cache->addCacheableDependency($child);
+      $items[] = $child->toLink()->toRenderable();
+    }
+  }
+
+  if ($items) {
+    $build['documentation_children'] = [
+      '#theme' => 'item_list',
+      '#list_type' => 'ul',
+      '#items' => $items,
+      '#attributes' => ['class' => ['documentation-children']],
+    ];
+  }
+  // Applied to the whole build so an empty list still invalidates.
+  CacheableMetadata::createFromRenderArray($build)->merge($cache)->applyTo($build);
+}
