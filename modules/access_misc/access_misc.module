@@ -6,6 +6,7 @@
 
 use Drupal\access_events\Plugin\Util\EventDateConvert;
 use Drupal\access_misc\Plugin\views\style\ClickSortGuardedTable;
+use Drupal\Component\Utility\UrlHelper;
 use Drupal\Component\Utility\Xss;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -198,6 +199,12 @@ function access_misc_user_login(UserInterface $account) {
     if ($route_name === 'user.reset.login') {
       $url = Url::fromRoute('entity.user.edit_form', ['user' => $account->id()], ['absolute' => TRUE])->toString();
     }
+    elseif (($redirect = _access_misc_login_redirect_path($current_request->query->all()['redirect'] ?? NULL)) !== NULL) {
+      // The page a logged-out visitor asked for. r4032login passes it as
+      // "redirect"; the CILogon route reads it in the login Subscriber, and
+      // this covers the password form on the same page (D8-3218).
+      $url = $redirect;
+    }
     elseif ($current) {
       $url = Url::fromUri("internal:$current")->toString();
     }
@@ -218,6 +225,28 @@ function access_misc_user_login(UserInterface $account) {
     // Message for first time login.
     \Drupal::messenger()->addMessage(t('Welcome and thanks for joining! Please set your password and complete your profile.'));
   }
+}
+
+/**
+ * The "redirect" login parameter, if it is a path on this site.
+ *
+ * @param mixed $redirect
+ *   The raw query value.
+ *
+ * @return string|null
+ *   The path, with any query string, or NULL when it is missing or could
+ *   lead off this site.
+ */
+function _access_misc_login_redirect_path(mixed $redirect): ?string {
+  if (!is_string($redirect) || $redirect === '' || $redirect[0] !== '/') {
+    return NULL;
+  }
+  // "//host" and "/\host" are read as another site by browsers, and control
+  // characters have no place in a path.
+  if (str_starts_with($redirect, '//') || str_contains($redirect, '\\') || preg_match('/[\x00-\x1F\x7F]/', $redirect)) {
+    return NULL;
+  }
+  return UrlHelper::isExternal($redirect) ? NULL : $redirect;
 }
 
 /**
