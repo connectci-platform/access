@@ -95,10 +95,18 @@ class LoginReturnAddressTest extends KernelTestBase {
       'protocol-relative' => ['//example.org/phish'],
       'backslash trick' => ['/\\example.org/phish'],
       'no leading slash' => ['example.org/phish'],
+      'backslash inside the path' => ['/a\\b'],
       'javascript' => ['javascript:alert(1)'],
       'control character' => ["/ok\r\nLocation: https://example.org"],
       'empty' => [''],
     ];
+  }
+
+  /**
+   * A "redirect" sent as a list is ignored, not an error.
+   */
+  public function testRedirectAsAListIsIgnored(): void {
+    $this->assertSame($this->front(), $this->destinationAfterLogin('/user/login?redirect[]=/node/8'));
   }
 
   /**

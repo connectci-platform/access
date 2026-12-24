@@ -77,22 +77,14 @@ class LoginController extends ControllerBase {
       $destination = $this->redirectDestination->get() ? Xss::filter($this->redirectDestination->get()) : '';
       if (empty($destination) || str_starts_with($destination, '/login')) {
         // Get destination url query.
+        // The page asked for, if it is one on this site. Anything else would
+        // forward a person who has just signed in here to another site
+        // (D8-3218).
         $query = \Drupal::request()->query->all();
-        $redirect = $query['redirect'] ?? '';
-        $destination = '/';
-
-        if (!empty($redirect)) {
-          // If redirect is set, use it.
-          $destination = Xss::filter($redirect);
-        }
+        $destination = _access_misc_login_redirect_path($query['redirect'] ?? NULL) ?? '/';
       }
-      // Redirect to destination.
-      $response = new RedirectResponse($destination);
-      $response->send();
-      return [
-        '#type' => 'markup',
-        '#markup' => "👋 " . $this->t("You shouldn't see this."),
-      ];
+      // Returned, not sent, so core's checks on a redirect still apply.
+      return new RedirectResponse($destination);
     }
     return [
       '#type' => 'markup',
